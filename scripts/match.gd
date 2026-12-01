@@ -3,25 +3,28 @@ extends Node3D
 ## One running match. Authority split:
 ##   - each peer simulates ITS OWN rider and reports it (c_state)       -> instant controls
 ##   - the server owns everything that can be argued about: clashes,
-##     kills, eggs, scores, AI, the troll and the clock                 -> one truth
-## All RPCs go through this node and address riders by small integer id.
+##     kills, eggs, prizes, Santa, scores, AI, the troll and the clock  -> one truth
+## All RPCs go through this node and address riders by small integer id
+## (players 1-20, bots 31+, wave enemies 100-249).
 
-enum Mode { FFA, TEAM, COOP }
+enum Mode { FFA, TEAM, COOP, SANTA }
 enum Cause { CLASH, LAVA }
 enum EggEnd { COLLECTED, HATCHED, LAVA }
+enum Effect { SHIELD_ON, SHIELD_POP, TURBO, GOLD }
 
 const SNAPSHOT_EVERY := 2 # physics ticks -> 30 Hz
-const FLOATS_PER_RIDER := 11
 
 var config := {}
 var mode := 0
 var arena: Arena
 var hand: TrollHand
+var santa: Santa
 var cam: ChaseCamera
 var hud: Hud
-var riders := {} # id -> Rider
-var eggs := {}   # id -> Egg
-var board := {}  # id -> {name, color, team, mount, bot, peer, score, lives, eggs, kills}
+var riders := {}  # id -> Rider
+var eggs := {}    # id -> Egg
+var pickups := {} # id -> Pickup
+var board := {}   # id -> see _board_entry
 var local_id := -1
 var time_left := 0.0
 var wave := 0
@@ -37,22 +40,30 @@ var _peer_rider := {}
 var _brains := {}
 var _respawns: Array = []
 var _pair_cd := {}
+var _santa_cd := {}
 var _next_egg := 1
+var _next_pickup := 1
 var _next_enemy := 100
 var _tick := 0
 var _started := false
 var _wave_timer := 3.0
 var _wave_queue: Array = []
 var _spawn_stagger := 0.0
+var _prize_t := 6.0
+var _hand_was_holding := false
 var _end_t := 0.0
 
 func _ready() -> void:
 	mode = config.mode
+	MountModels.xmas = config.xmas
 	arena = Arena.new()
 	add_child(arena)
-	arena.build(config.seed)
+	arena.build(config.seed, config.xmas)
 	hand = TrollHand.new()
 	add_child(hand)
+	if mode == Mode.SANTA:
+		santa = Santa.new()
+		add_child(santa)
 	cam = ChaseCamera.new()
 	add_child(cam)
 	cam.make_current()
@@ -114,12 +125,20 @@ func nearest_hostile(r: Rider, max_dist: float) -> Rider:
 			best = o
 	return best
 
+func santa_pos(lead: float = 0.0) -> Vector3:
+	return Santa.path(santa.t + lead * Tuning.SANTA_SPEED) if santa != null else Vector3.ZERO
+
 func team_eggs(team: int) -> int:
 	var total := 0
 	for b: Dictionary in board.values():
 		if b.team == team:
 			total += b.eggs
 	return total
+
+func ranked() -> Array:
+	var rows: Array = board.values()
+	rows.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.score > b.score)
+	return rows
 
 func display_name(rider_id: int, info: Dictionary = {}) -> String:
 	if board.has(rider_id):
@@ -146,13 +165,19 @@ func _physics_process(delta: float) -> void:
 			r.rival = nearest_hostile(r, Tuning.RIVAL_RANGE)
 	for r: Rider in riders.values():
 		r.grabbed = hand.state == TrollHand.HOLD and hand.target_id == r.id
+	if santa != null and not over:
+		santa.t += Tuning.SANTA_SPEED * delta # clients free-run, snapshots correct drift
 
 	if multiplayer.is_server():
 		if over:
 			_end_t -= delta
 			if _end_t <= 0.0:
 				_end_t = 999.0
-				Net.finish_match()
+				# Deferred: finishing frees this node, which must not happen
+				# half-way through its own physics step.
+				Net.finish_match.call_deferred()
+			if _end_t < 0.4 or _end_t > 900.0:
+				return # stop streaming just before teardown
 		elif _started:
 			_server_tick(delta)
 		if _tick % SNAPSHOT_EVERY == 0:
@@ -179,22 +204,26 @@ func _server_start() -> void:
 		used_colors.append(p.color)
 	for i in int(config.bots):
 		var color := 0
-		while color in used_colors and color < 7:
+		while color in used_colors and color < Tuning.COLORS.size() - 1:
 			color += 1
 		used_colors.append(color)
 		var team := 0 if team_counts[0] <= team_counts[1] else 1
 		team_counts[team] += 1
-		board[11 + i] = _board_entry("Bot %s" % Tuning.COLOR_NAMES[color], color, team, randi() % 3, true, 1)
+		board[31 + i] = _board_entry("Bot %s" % Tuning.COLOR_NAMES[color], color, team, randi() % 3, true, 1)
 	s_board.rpc(board)
 	for rid: int in board:
 		_spawn_roster(rid)
 	_started = true
-	if mode != Mode.COOP:
+	if mode == Mode.SANTA:
+		s_banner.rpc("STEAL SANTA'S PRESENTS!")
+	elif mode != Mode.COOP:
 		s_banner.rpc("JOUST!")
 
 func _board_entry(p_name: String, color: int, team: int, mount: int, bot: bool, peer: int) -> Dictionary:
 	return {"name": p_name, "color": color, "team": team, "mount": mount, "bot": bot, "peer": peer,
-			"score": 0, "eggs": 0, "kills": 0, "lives": -1 if mode == Mode.TEAM else Tuning.START_LIVES}
+			"score": 0, "eggs": 0, "kills": 0, "lava": 0, "grabs": 0, "bounces": 0, "prizes": 0,
+			"presents": 0, "carrying": 0, "streak": 0,
+			"lives": -1 if mode == Mode.TEAM or mode == Mode.SANTA else Tuning.START_LIVES}
 
 func _info_of(rid: int) -> Dictionary:
 	var b: Dictionary = board[rid]
@@ -212,25 +241,26 @@ func _spawn_roster(rid: int, pos: Variant = null, invuln: float = Tuning.SPAWN_I
 
 func _spawn_enemy(tier: int, pos: Variant = null) -> void:
 	var rid := _next_enemy
-	_next_enemy = 100 + (_next_enemy - 99) % 800
+	_next_enemy = 100 + (_next_enemy - 99) % 150
+	while riders.has(_next_enemy):
+		_next_enemy = 100 + (_next_enemy - 99) % 150
 	var info := {"name": Tuning.TIER_NAMES[tier], "mount": 2, "color": 0, "team": 1, "tier": tier, "bot": true}
 	var p: Vector3 = pos if pos != null else _pick_spawn(info, rid)
 	s_spawn_rider.rpc(rid, 1, info, p, atan2(p.x, p.z), 1.5)
 	_brains[rid] = AIBrain.new(tier, false)
 
-## Spawn as far from trouble as possible (random among the best three).
+## Spawn as far from trouble as possible (random among the best four).
 func _pick_spawn(info: Dictionary, rid: int) -> Vector3:
 	var scored := []
 	for sp in arena.spawn_points:
 		var nearest := 999.0
 		for o: Rider in riders.values():
-			if team_of(o.info, o.id) != team_of(info, rid):
-				nearest = minf(nearest, o.global_position.distance_to(sp))
-			else:
-				nearest = minf(nearest, o.global_position.distance_to(sp) * 4.0) # don't stack allies
+			# Any rider counts (so nobody spawns inside another); foes count 4x.
+			var weight := 1.0 if team_of(o.info, o.id) != team_of(info, rid) else 4.0
+			nearest = minf(nearest, o.global_position.distance_to(sp) * weight)
 		scored.append([nearest, sp])
 	scored.sort_custom(func(a: Array, b: Array) -> bool: return a[0] > b[0])
-	return scored[randi() % mini(3, scored.size())][1]
+	return scored[randi() % mini(4, scored.size())][1]
 
 func _server_tick(delta: float) -> void:
 	var list: Array = riders.values()
@@ -241,8 +271,15 @@ func _server_tick(delta: float) -> void:
 	for r: Rider in list:
 		if not r.dead and r.global_position.y < Tuning.LAVA_KILL_Y:
 			_kill(r, -1, Cause.LAVA)
-	_tick_eggs(delta, list)
+	_tick_eggs(list)
+	_tick_pickups(delta, list)
+	if mode == Mode.SANTA:
+		_tick_santa(list)
 	hand.server_tick(delta, self)
+	var holding := hand.state == TrollHand.HOLD
+	if holding and not _hand_was_holding and board.has(hand.target_id):
+		board[hand.target_id].grabs += 1
+	_hand_was_holding = holding
 
 	for resp: Dictionary in _respawns:
 		resp.t -= delta
@@ -268,17 +305,25 @@ func _resolve_clashes(list: Array) -> void:
 				continue
 			_pair_cd[key] = now + 500
 			var dy := a.lance_y() - b.lance_y()
-			if absf(dy) < Tuning.CLASH_LEVEL:
+			var loser: Rider = null
+			if absf(dy) >= Tuning.CLASH_LEVEL:
+				loser = b if dy > 0.0 else a
+			if loser != null and loser.shield:
+				# A shield turns one lost joust into a draw.
+				s_effect.rpc(loser.id, Effect.SHIELD_POP)
+				loser = null
+			if loser == null:
 				var n := Vector3(d.x, 0.0, d.z)
 				n = n.normalized() if n.length() > 0.01 else Vector3.RIGHT
 				var up := Vector3.UP * Tuning.REBOUND_UP
 				var va: Vector3 = -n * Tuning.REBOUND_SPEED * float(b.stats.kb_out) * float(a.stats.kb_in) + up
 				var vb: Vector3 = n * Tuning.REBOUND_SPEED * float(a.stats.kb_out) * float(b.stats.kb_in) + up
+				for r: Rider in [a, b]:
+					if board.has(r.id):
+						board[r.id].bounces += 1
 				s_clash.rpc(a.id, b.id, a.global_position + d * 0.5 + Vector3.UP * 1.8, va, vb)
-			elif dy > 0.0:
-				_kill(b, a.id, Cause.CLASH)
 			else:
-				_kill(a, b.id, Cause.CLASH)
+				_kill(loser, a.id if loser == b else b.id, Cause.CLASH)
 
 func _kill(victim: Rider, killer_id: int, cause: int) -> void:
 	victim.dead = true
@@ -288,15 +333,36 @@ func _kill(victim: Rider, killer_id: int, cause: int) -> void:
 	var vid := victim.id
 	_brains.erase(vid)
 	s_kill.rpc(vid, killer_id, pos, cause, info)
+	var bounty := 0
+	if board.has(vid):
+		var vb: Dictionary = board[vid]
+		if vb.streak >= Tuning.STREAK_AT:
+			bounty = Tuning.STREAK_BOUNTY
+		vb.streak = 0
+		# Everything you were carrying goes flying: the richer, the juicier.
+		for i in mini(vb.carrying, Tuning.MAX_CARRY_SPILL):
+			_spawn_pickup(Pickup.Kind.PRESENT, pos + Vector3.UP * 1.5,
+					Vector3(randf_range(-6, 6), randf_range(5, 9), randf_range(-6, 6)))
+		vb.carrying = 0
 	if cause == Cause.CLASH:
 		if board.has(killer_id):
-			board[killer_id].kills += 1
-			if mode != Mode.TEAM: # Egg Hoard scores eggs only
-				board[killer_id].score += Tuning.KILL_POINTS[info.tier + 1]
+			var kb: Dictionary = board[killer_id]
+			kb.kills += 1
+			kb.streak += 1
+			# Egg Hoard scores eggs only; in Santa mode only presents count,
+			# so unseating is a means (they drop their haul), not the goal.
+			if mode != Mode.TEAM and mode != Mode.SANTA:
+				kb.score += Tuning.KILL_POINTS[info.tier + 1] + bounty
+			if bounty > 0:
+				s_banner.rpc("%s ended %s's rampage!  +%d" % [kb.name, display_name(vid, info), bounty])
+			elif kb.streak == Tuning.STREAK_AT or kb.streak == Tuning.STREAK_AT * 2:
+				s_banner.rpc("%s is on a RAMPAGE!" % kb.name)
 		var eid := _next_egg
-		_next_egg += 1
+		_next_egg = _next_egg % 60000 + 1
 		s_egg_spawn.rpc(eid, pos + Vector3.UP, Vector3(vel.x * 0.5, 5.0, vel.z * 0.5), vid, info, Tuning.EGG_HATCH_TIME)
 	else:
+		if board.has(vid):
+			board[vid].lava += 1
 		_confirm_knockout(vid)
 	s_board.rpc(board)
 
@@ -310,18 +376,22 @@ func _confirm_knockout(vid: int) -> void:
 	if b.lives != 0:
 		_respawns.append({"t": Tuning.RESPAWN_DELAY, "id": vid})
 
-func _tick_eggs(_delta: float, list: Array) -> void:
+func _contain(body: RigidBody3D) -> void:
+	var p := body.global_position
+	var flat := Vector3(p.x, 0.0, p.z)
+	if flat.length() > Tuning.ARENA_RADIUS - 1.0:
+		var n := flat.normalized()
+		var vn := body.linear_velocity.dot(n)
+		if vn > 0.0:
+			body.linear_velocity -= n * vn * 1.8
+
+func _tick_eggs(list: Array) -> void:
 	for e: Egg in eggs.values():
 		var p := e.global_position
 		if p.y < 0.5:
 			_end_egg(e, EggEnd.LAVA, -1)
 			continue
-		var flat := Vector3(p.x, 0.0, p.z)
-		if flat.length() > Tuning.ARENA_RADIUS - 1.0:
-			var n := flat.normalized()
-			var vn := e.linear_velocity.dot(n)
-			if vn > 0.0:
-				e.linear_velocity -= n * vn * 1.8
+		_contain(e)
 		if e.time_left <= 0.0:
 			_end_egg(e, EggEnd.HATCHED, -1)
 			continue
@@ -341,7 +411,10 @@ func _end_egg(e: Egg, how: int, by: int) -> void:
 		EggEnd.COLLECTED:
 			if board.has(by):
 				board[by].eggs += 1
-				board[by].score += 1 if mode == Mode.TEAM else Tuning.EGG_POINTS
+				if mode == Mode.TEAM:
+					board[by].score += 1
+				elif mode != Mode.SANTA:
+					board[by].score += Tuning.EGG_POINTS
 			_confirm_knockout(vid)
 		EggEnd.HATCHED:
 			if board.has(vid):
@@ -351,6 +424,101 @@ func _end_egg(e: Egg, how: int, by: int) -> void:
 		EggEnd.LAVA:
 			_confirm_knockout(vid)
 	s_board.rpc(board)
+
+# ---- prizes and presents
+
+func _spawn_pickup(kind: int, pos: Vector3, vel: Vector3) -> void:
+	if pickups.size() >= 60:
+		return
+	var pid := _next_pickup
+	_next_pickup = _next_pickup % 60000 + 1
+	s_pickup_spawn.rpc(pid, kind, pos, vel)
+
+func _tick_pickups(delta: float, list: Array) -> void:
+	# Prize drops: fall from the roof onto a random ledge. They pull the whole
+	# lobby towards one spot, which is exactly where the fights should happen.
+	_prize_t -= delta
+	if _prize_t <= 0.0:
+		_prize_t = Tuning.PRIZE_INTERVAL * randf_range(0.7, 1.3)
+		var prizes := 0
+		for pk: Pickup in pickups.values():
+			if pk.kind != Pickup.Kind.PRESENT:
+				prizes += 1
+		if prizes < 2 + board.size() / 5:
+			var kinds := [Pickup.Kind.SHIELD, Pickup.Kind.TURBO, Pickup.Kind.TURBO]
+			if mode != Mode.TEAM:
+				kinds.append(Pickup.Kind.GOLD)
+			var sp: Vector3 = arena.spawn_points[randi() % arena.spawn_points.size()]
+			_spawn_pickup(kinds[randi() % kinds.size()], sp + Vector3.UP * 14.0, Vector3.ZERO)
+
+	var changed := false
+	for pk: Pickup in pickups.values():
+		var p := pk.global_position
+		if p.y < 0.5 or pk.time_left <= 0.0:
+			s_pickup_gone.rpc(pk.id, -1)
+			continue
+		_contain(pk)
+		for r: Rider in list:
+			if r.dead or r.info.tier >= 0 or not board.has(r.id):
+				continue
+			if (r.global_position + Vector3.UP).distance_to(p) < Tuning.EGG_COLLECT_DIST:
+				var b: Dictionary = board[r.id]
+				match pk.kind:
+					Pickup.Kind.PRESENT:
+						b.carrying += 1
+					Pickup.Kind.GOLD:
+						b.score += Tuning.GOLD_POINTS
+						b.prizes += 1
+						s_effect.rpc(r.id, Effect.GOLD)
+					Pickup.Kind.SHIELD:
+						b.prizes += 1
+						s_effect.rpc(r.id, Effect.SHIELD_ON)
+					Pickup.Kind.TURBO:
+						b.prizes += 1
+						s_effect.rpc(r.id, Effect.TURBO)
+				s_pickup_gone.rpc(pk.id, r.id)
+				changed = true
+				break
+
+	# Banking: land on the central ledge to turn carried presents into score.
+	if mode == Mode.SANTA:
+		for r: Rider in list:
+			if r.dead or not board.has(r.id) or board[r.id].carrying <= 0 or not r.grounded:
+				continue
+			var p := r.global_position
+			if Vector2(p.x, p.z).length() < Tuning.CENTRE_R and absf(p.y - Tuning.CENTRE_Y) < 2.0:
+				var b: Dictionary = board[r.id]
+				s_bank.rpc(r.id, b.carrying)
+				b.presents += b.carrying
+				b.score += b.carrying * Tuning.PRESENT_POINTS
+				b.carrying = 0
+				changed = true
+	if changed:
+		s_board.rpc(board)
+
+## Santa obeys the same law as everyone else: hit him from ABOVE and presents
+## spill out; hit him level or from below and you bounce off his sleigh.
+func _tick_santa(list: Array) -> void:
+	var sp := Santa.path(santa.t)
+	var now := Time.get_ticks_msec()
+	for r: Rider in list:
+		if r.dead or r.info.tier >= 0 or int(_santa_cd.get(r.id, 0)) > now:
+			continue
+		var d := r.global_position + Vector3.UP - sp
+		if d.length() > Tuning.SANTA_HIT_DIST:
+			continue
+		_santa_cd[r.id] = now + 2000
+		var success := r.global_position.y > sp.y
+		var away := Vector3(d.x, 0.0, d.z)
+		away = away.normalized() if away.length() > 0.01 else Vector3.RIGHT
+		s_santa_hit.rpc(r.id, success, sp, away * (5.0 if success else Tuning.REBOUND_SPEED) + Vector3.UP * 6.0)
+		if success:
+			for i in Tuning.SANTA_SPILL:
+				_spawn_pickup(Pickup.Kind.PRESENT, sp + Vector3.UP,
+						Vector3(randf_range(-5, 5), randf_range(3, 7), randf_range(-5, 5)))
+			if board.has(r.id):
+				board[r.id].score += Tuning.SANTA_HIT_POINTS
+				s_board.rpc(board)
 
 func _tick_rules(delta: float) -> void:
 	match mode:
@@ -365,6 +533,10 @@ func _tick_rules(delta: float) -> void:
 		Mode.TEAM:
 			time_left -= delta
 			if time_left <= 0.0 or team_eggs(0) >= Tuning.TEAM_EGG_TARGET or team_eggs(1) >= Tuning.TEAM_EGG_TARGET:
+				_finish()
+		Mode.SANTA:
+			time_left -= delta
+			if time_left <= 0.0:
 				_finish()
 		Mode.COOP:
 			_tick_waves(delta)
@@ -395,7 +567,7 @@ func _tick_waves(delta: float) -> void:
 	if _wave_timer <= 0.0:
 		_wave_timer = 3.0
 		wave += 1
-		var count := mini(2 + wave + board.size(), 14)
+		var count := mini(2 + wave + board.size(), 30)
 		for i in count:
 			var roll := randf()
 			var tier := 0
@@ -408,32 +580,82 @@ func _tick_waves(delta: float) -> void:
 
 func _finish() -> void:
 	var title := ""
-	var ranked: Array = board.values()
-	ranked.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.score > b.score)
+	var rows := ranked()
+	var winners := []
 	match mode:
-		Mode.FFA:
-			title = "%s WINS!" % ranked[0].name if ranked.size() > 0 else "MATCH OVER"
+		Mode.FFA, Mode.SANTA:
+			if rows.size() > 0:
+				title = "%s WINS!" % rows[0].name
+				winners.append(rows[0].name)
 		Mode.TEAM:
 			var a := team_eggs(0)
 			var b := team_eggs(1)
 			title = "DRAW!" if a == b else "%s TEAM WINS!" % Tuning.TEAM_NAMES[0 if a > b else 1]
+			for row: Dictionary in rows:
+				if a != b and row.team == (0 if a > b else 1):
+					winners.append(row.name)
 		Mode.COOP:
 			title = "OVERRUN ON WAVE %d" % wave
-	_end_t = 8.0
-	s_over.rpc({"title": title})
 
+	# Prizes: one silly trophy per stat, so more than the winner goes home happy.
+	var awards := []
+	for spec in [["kills", "SKY LORD", "most unseatings"], ["eggs", "EGG THIEF", "most eggs taken"],
+			["presents", "SANTA'S NIGHTMARE", "most presents banked"], ["prizes", "MAGPIE", "most prizes grabbed"],
+			["bounces", "PINBALL", "most rebounds"], ["lava", "LAVA MAGNET", "most lava baths"],
+			["grabs", "TROLL'S FAVOURITE", "grabbed most often"]]:
+		var best: Dictionary = {}
+		for row: Dictionary in rows:
+			if row[spec[0]] > 0 and (best.is_empty() or row[spec[0]] > best[spec[0]]):
+				best = row
+		if not best.is_empty():
+			awards.append([spec[1], best.name, "%s (%d)" % [spec[2], best[spec[0]]], best.color])
+	_end_t = 11.0
+	Net.record_match(rows, winners)
+	s_over.rpc({"title": title, "awards": awards})
+
+## Byte-packed snapshot: 15 bytes per rider instead of ~60 as Variants, so a
+## full 20-player + bots match stays inside ONE unfragmented UDP packet.
 func _send_snapshot() -> void:
-	var rd := PackedFloat32Array()
+	var b := StreamPeerBuffer.new()
+	b.put_u16(int(clampf(time_left, 0.0, 6000.0) * 10.0))
+	b.put_u8(wave)
+	b.put_float(santa.t if santa != null else 0.0)
+	_put_pos(b, hand.position)
+	b.put_u8(hand.state)
+	b.put_u8(hand.target_id if hand.target_id >= 0 else 255)
+	b.put_u8(riders.size())
 	for r: Rider in riders.values():
 		var s := r.get_state()
-		var p: Vector3 = s[0]
 		var v: Vector3 = s[1]
-		rd.append_array([r.id, p.x, p.y, p.z, v.x, v.y, v.z, s[2], s[3], s[4], s[5]])
-	var ed := PackedFloat32Array()
+		b.put_u8(r.id)
+		_put_pos(b, s[0])
+		b.put_8(clampi(roundi(v.x * 4.0), -127, 127))
+		b.put_8(clampi(roundi(v.y * 4.0), -127, 127))
+		b.put_8(clampi(roundi(v.z * 4.0), -127, 127))
+		b.put_8(clampi(roundi(wrapf(s[2], -PI, PI) / PI * 127.0), -127, 127))
+		b.put_8(clampi(roundi(float(s[3]) * 100.0), -127, 127))
+		b.put_u8(s[4])
+		b.put_u8(s[5])
+	b.put_u8(eggs.size())
 	for e: Egg in eggs.values():
-		var p := e.global_position
-		ed.append_array([e.id, p.x, p.y, p.z])
-	s_snapshot.rpc(rd, ed, hand.position, hand.state, hand.target_id, time_left, wave)
+		b.put_u16(e.id)
+		_put_pos(b, e.global_position)
+	b.put_u8(pickups.size())
+	for pk: Pickup in pickups.values():
+		b.put_u16(pk.id)
+		_put_pos(b, pk.global_position)
+	s_snapshot.rpc(b.data_array)
+
+func _put_pos(b: StreamPeerBuffer, p: Vector3) -> void: # 2 cm resolution
+	b.put_16(clampi(roundi(p.x * 50.0), -32767, 32767))
+	b.put_16(clampi(roundi(p.y * 50.0), -32767, 32767))
+	b.put_16(clampi(roundi(p.z * 50.0), -32767, 32767))
+
+func _get_pos(b: StreamPeerBuffer) -> Vector3:
+	var x := b.get_16()
+	var y := b.get_16()
+	var z := b.get_16()
+	return Vector3(x, y, z) / 50.0
 
 func _on_peer_left(pid: int) -> void:
 	var rid: int = _peer_rider.get(pid, -1)
@@ -454,33 +676,54 @@ func c_state(pos: Vector3, vel: Vector3, yaw: float, bank: float, flags: int, fl
 	if r != null and not r.sim_local:
 		r.net_update(pos, vel, yaw, bank, flags, flaps)
 
-## Server -> clients, 30 Hz: everything that moves, in flat float arrays.
+## Server -> clients, 30 Hz: everything that moves.
 @rpc("authority", "call_remote", "unreliable_ordered")
-func s_snapshot(rd: PackedFloat32Array, ed: PackedFloat32Array, hand_pos: Vector3, hand_state: int,
-		hand_target: int, p_time: float, p_wave: int) -> void:
-	for i in range(0, rd.size(), FLOATS_PER_RIDER):
-		var r: Rider = riders.get(int(rd[i]))
+func s_snapshot(data: PackedByteArray) -> void:
+	var b := StreamPeerBuffer.new()
+	b.data_array = data
+	time_left = b.get_u16() / 10.0
+	wave = b.get_u8()
+	var st := b.get_float()
+	if santa != null:
+		santa.t = st
+	hand.net_pos = _get_pos(b)
+	hand.state = b.get_u8()
+	var target := b.get_u8()
+	hand.target_id = -1 if target == 255 else target
+	for i in b.get_u8():
+		var r: Rider = riders.get(b.get_u8())
+		var pos := _get_pos(b)
+		var vx := b.get_8()
+		var vy := b.get_8()
+		var vz := b.get_8()
+		var yaw := b.get_8() / 127.0 * PI
+		var bank := b.get_8() / 100.0
+		var flags := b.get_u8()
+		var flaps := b.get_u8()
 		if r != null and not r.sim_local:
-			r.net_update(Vector3(rd[i + 1], rd[i + 2], rd[i + 3]), Vector3(rd[i + 4], rd[i + 5], rd[i + 6]),
-					rd[i + 7], rd[i + 8], int(rd[i + 9]), int(rd[i + 10]))
-	for i in range(0, ed.size(), 4):
-		var e: Egg = eggs.get(int(ed[i]))
+			r.net_update(pos, Vector3(vx, vy, vz) / 4.0, yaw, bank, flags, flaps)
+	for i in b.get_u8():
+		var e: Egg = eggs.get(b.get_u16())
+		var pos := _get_pos(b)
 		if e != null:
-			e.net_pos = Vector3(ed[i + 1], ed[i + 2], ed[i + 3])
-	hand.net_pos = hand_pos
-	hand.state = hand_state
-	hand.target_id = hand_target
-	time_left = p_time
-	wave = p_wave
+			e.net_pos = pos
+	for i in b.get_u8():
+		var pk: Pickup = pickups.get(b.get_u16())
+		var pos := _get_pos(b)
+		if pk != null:
+			pk.net_pos = pos
 
 @rpc("authority", "call_local", "reliable")
 func s_board(p_board: Dictionary) -> void:
 	board = p_board
+	for rid: int in riders:
+		if board.has(rid):
+			riders[rid].set_carry(board[rid].carrying)
 
 @rpc("authority", "call_local", "reliable")
 func s_banner(text: String) -> void:
 	banner = text
-	banner_t = 2.5
+	banner_t = 2.8
 	Sfx.play("wave")
 
 @rpc("authority", "call_local", "reliable")
@@ -579,6 +822,79 @@ func s_egg_gone(eid: int, how: int, by: int) -> void:
 	e.queue_free()
 
 @rpc("authority", "call_local", "reliable")
+func s_pickup_spawn(pid: int, kind: int, pos: Vector3, vel: Vector3) -> void:
+	var pk := Pickup.new()
+	pk.setup(pid, kind, multiplayer.is_server())
+	pk.position = pos
+	pk.net_pos = pos
+	pk.linear_velocity = vel
+	add_child(pk)
+	pickups[pid] = pk
+
+## by = rider id that collected it, or -1 if it expired / fell in the lava.
+@rpc("authority", "call_local", "reliable")
+func s_pickup_gone(pid: int, by: int) -> void:
+	var pk: Pickup = pickups.get(pid)
+	if pk == null:
+		return
+	if by >= 0:
+		Fx.burst(self, pk.global_position, [pk.color, Color.WHITE, Color(1, 0.85, 0.2)], 14, 6.0)
+		Sfx.play("egg" if pk.kind == Pickup.Kind.PRESENT else "prize", pk.global_position)
+		if pk.kind != Pickup.Kind.PRESENT:
+			_say("%s grabbed %s" % [display_name(by), Pickup.LABELS[pk.kind]])
+		if by == local_id and pk.kind != Pickup.Kind.PRESENT:
+			banner = Pickup.LABELS[pk.kind]
+			banner_t = 1.6
+	pickups.erase(pid)
+	pk.queue_free()
+
+@rpc("authority", "call_local", "reliable")
+func s_effect(rid: int, effect: int) -> void:
+	var r: Rider = riders.get(rid)
+	if r == null:
+		return
+	match effect:
+		Effect.SHIELD_ON:
+			r.shield = true
+		Effect.SHIELD_POP:
+			r.shield = false
+			Sfx.play("shield", r.global_position)
+			Fx.burst(self, r.global_position + Vector3.UP * 1.5, [Color(0.3, 0.9, 1.0), Color.WHITE], 26, 8.0)
+			_say("%s's shield saved them" % display_name(rid, r.info))
+		Effect.TURBO:
+			r.turbo_t = Tuning.TURBO_TIME
+		Effect.GOLD:
+			Fx.burst(self, r.global_position + Vector3.UP * 1.5, [Color(1.0, 0.82, 0.15), Color.WHITE], 30, 8.0)
+
+@rpc("authority", "call_local", "reliable")
+func s_santa_hit(rid: int, success: bool, pos: Vector3, vel: Vector3) -> void:
+	var r: Rider = riders.get(rid)
+	if r != null and r.sim_local:
+		r.velocity = vel
+	if santa != null:
+		santa.hit_flash()
+	Sfx.play("clash", pos)
+	if success:
+		Fx.burst(self, pos, [Color(0.9, 0.1, 0.1), Color(0.1, 0.75, 0.25), Color(1.0, 0.8, 0.1), Color.WHITE], 30, 9.0)
+		_say("%s raided Santa's sleigh!" % display_name(rid))
+	else:
+		Sfx.play("hoho", pos, 4.0)
+		_say("Santa bounced %s  -  hit him from ABOVE" % display_name(rid))
+	if rid == local_id:
+		cam.add_trauma(0.5)
+
+@rpc("authority", "call_local", "reliable")
+func s_bank(rid: int, count: int) -> void:
+	var r: Rider = riders.get(rid)
+	if r != null:
+		Fx.burst(self, r.global_position + Vector3.UP * 2.0, [Color(1.0, 0.8, 0.1), Color(0.9, 0.1, 0.1), Color(0.1, 0.75, 0.25)], 10 + count * 6, 8.0)
+		Sfx.play("bank", r.global_position)
+	_say("%s banked %d present%s" % [display_name(rid), count, "" if count == 1 else "s"])
+	if rid == local_id:
+		banner = "BANKED  +%d" % (count * Tuning.PRESENT_POINTS)
+		banner_t = 1.6
+
+@rpc("authority", "call_local", "reliable")
 func s_over(p_results: Dictionary) -> void:
 	over = true
 	results = p_results
@@ -590,6 +906,6 @@ func debug_print() -> void:
 		parts.append("%d%s(%.0f,%.0f,%.0f)" % [r.id, "L" if r.sim_local else "r", r.global_position.x, r.global_position.y, r.global_position.z])
 	var scores := []
 	for rid: int in board:
-		scores.append("%d:%d/%dL/%de" % [rid, board[rid].score, board[rid].lives, board[rid].eggs])
-	print("[%s t=%.0f wave=%d over=%s] riders=%s eggs=%d hand=%d board=%s" % [
-		"SRV" if multiplayer.is_server() else "CLI", time_left, wave, over, " ".join(parts), eggs.size(), hand.state, " ".join(scores)])
+		scores.append("%d:%d/%dL/%de/%dp+%d" % [rid, board[rid].score, board[rid].lives, board[rid].eggs, board[rid].presents, board[rid].carrying])
+	print("[%s t=%.0f wave=%d over=%s] riders=%d %s eggs=%d pickups=%d hand=%d board=%s" % [
+		"SRV" if multiplayer.is_server() else "CLI", time_left, wave, over, riders.size(), " ".join(parts.slice(0, 5)), eggs.size(), pickups.size(), hand.state, " ".join(scores.slice(0, 8))])

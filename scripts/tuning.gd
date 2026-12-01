@@ -4,8 +4,11 @@ extends RefCounted
 ## through systems code.
 
 # --- Arena ---
-const ARENA_RADIUS := 40.0
-const ARENA_CEILING := 38.0
+const ARENA_RADIUS := 60.0
+const ARENA_CEILING := 46.0
+## The central ledge: spawn hub, and the bank in Steal Santa's Presents.
+const CENTRE_Y := 16.0
+const CENTRE_R := 10.0
 const LAVA_KILL_Y := 0.7
 const FIELD_BOUNCE := 0.8
 
@@ -69,6 +72,22 @@ const TEAM_EGG_TARGET := 15
 const KILL_POINTS := [500, 500, 750, 1500] # player, bounder, hunter, shadow lord
 const EGG_POINTS := 250
 
+# --- Prizes, streaks, Santa ---
+const PRIZE_INTERVAL := 9.0
+const PICKUP_LIFE := 25.0
+const GOLD_POINTS := 500
+const TURBO_TIME := 8.0
+const TURBO_SPEED := 1.35
+const TURBO_FLAP := 1.2
+const STREAK_AT := 3
+const STREAK_BOUNTY := 500
+const SANTA_SPEED := 0.2 # radians per second round the circuit
+const SANTA_HIT_DIST := 3.6
+const SANTA_SPILL := 4
+const SANTA_HIT_POINTS := 50
+const PRESENT_POINTS := 200
+const MAX_CARRY_SPILL := 8
+
 # --- Mount archetypes ---
 const MOUNTS := [
 	{"name": "Ostrich", "flap": 7.5, "gravity": 1.0, "turn": 1.0, "speed": 1.0, "kb_out": 1.0, "kb_in": 1.0},
@@ -76,10 +95,14 @@ const MOUNTS := [
 	{"name": "Buzzard", "flap": 8.2, "gravity": 1.15, "turn": 0.8, "speed": 0.95, "kb_out": 1.5, "kb_in": 0.7},
 ]
 
-const COLOR_NAMES := ["Crimson", "Cobalt", "Gold", "Emerald", "Orange", "Violet", "Cyan", "Magenta"]
+const COLOR_NAMES := ["Crimson", "Cobalt", "Gold", "Emerald", "Orange", "Violet", "Cyan", "Magenta", "Lime", "Pink",
+		"Teal", "Sky", "Brown", "White", "Navy", "Olive", "Peach", "Lavender", "Mint", "Maroon"]
 const COLORS := [
 	Color(0.86, 0.08, 0.16), Color(0.10, 0.30, 0.95), Color(1.0, 0.80, 0.10), Color(0.10, 0.80, 0.35),
 	Color(1.0, 0.45, 0.05), Color(0.58, 0.25, 0.95), Color(0.10, 0.85, 0.95), Color(0.95, 0.20, 0.75),
+	Color(0.60, 0.95, 0.10), Color(1.0, 0.55, 0.75), Color(0.0, 0.60, 0.55), Color(0.45, 0.70, 1.0),
+	Color(0.60, 0.35, 0.15), Color(0.95, 0.95, 0.95), Color(0.15, 0.15, 0.60), Color(0.55, 0.60, 0.15),
+	Color(1.0, 0.75, 0.55), Color(0.75, 0.65, 1.0), Color(0.55, 1.0, 0.75), Color(0.55, 0.05, 0.25),
 ]
 const TEAM_NAMES := ["RED", "BLUE"]
 const TEAM_COLORS := [Color(0.86, 0.08, 0.16), Color(0.10, 0.30, 0.95)]

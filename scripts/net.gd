@@ -14,13 +14,19 @@ signal peer_left(peer_id: int)
 
 const GAME_PORT := 7778
 const BEACON_PORT := 7777
-const MAX_PLAYERS := 8
+const MAX_PLAYERS := 20
 const BEACON_ID := "voxel-joust"
-const MODES := ["Free-For-All", "Team Egg Hoard", "Co-op Waves"]
+const MODES := ["Free-For-All", "Team Egg Hoard", "Co-op Waves", "Steal Santa's Presents"]
+const LEADERBOARD_FILE := "user://leaderboard.json"
 
 var my_info := {"name": "Knight", "mount": 0, "color": 0}
 var players := {} # peer id -> {name, mount, color, team, slot}
-var lobby := {"mode": 0, "bots": 0, "name": "Joust"}
+## fill = minimum riders in a match; bots top the roster up to it, so a lone
+## host (or a small class) always gets a full, lively arena.
+var lobby := {"mode": 0, "fill": 8, "xmas": false, "name": "Joust"}
+## Hall of Fame, keyed by player name. Lives on the HOST machine and is
+## pushed to everyone in its lobby, so a LAN party shares one table.
+var leaderboard := {}
 var servers := {} # ip -> {name, players, max, mode, port, seen}
 var hosting := false
 var online := false
@@ -37,6 +43,7 @@ func _ready() -> void:
 	multiplayer.connected_to_server.connect(_on_connected)
 	multiplayer.connection_failed.connect(func() -> void: _drop("Could not connect to host."))
 	multiplayer.server_disconnected.connect(func() -> void: _drop("Host closed the game."))
+	_load_leaderboard()
 	start_listening()
 
 # ------------------------------------------------------------------ session
@@ -79,6 +86,7 @@ func leave() -> void:
 	online = false
 	in_match = false
 	players = {}
+	_load_leaderboard()
 	start_listening()
 
 func _drop(reason: String) -> void:
@@ -107,6 +115,7 @@ func register(info: Dictionary) -> void:
 		return
 	_add_player(id, info)
 	sync_lobby.rpc(players, lobby)
+	sync_leaderboard.rpc_id(id, leaderboard)
 
 @rpc("any_peer", "call_remote", "reliable")
 func update_info(info: Dictionary) -> void:
@@ -146,7 +155,8 @@ func set_lobby(key: String, value: Variant) -> void:
 func begin_match() -> void:
 	if not hosting or in_match:
 		return
-	var config := {"mode": lobby.mode, "bots": lobby.bots, "seed": randi(), "players": players.duplicate(true)}
+	var config := {"mode": lobby.mode, "bots": maxi(0, int(lobby.fill) - players.size()), "seed": randi(),
+			"xmas": bool(lobby.xmas) or int(lobby.mode) == 3, "players": players.duplicate(true)}
 	start_match.rpc(config)
 
 ## Host only.
@@ -188,11 +198,62 @@ func _free_color(wanted: int, for_id: int) -> int:
 	for pid in players:
 		if pid != for_id:
 			taken.append(players[pid].color)
-	for i in 8:
-		var c := (wanted + i) % 8
+	for i in 20:
+		var c := (wanted + i) % 20
 		if c not in taken:
 			return c
 	return wanted
+
+# -------------------------------------------------------------- leaderboard
+
+@rpc("authority", "call_remote", "reliable")
+func sync_leaderboard(lb: Dictionary) -> void:
+	leaderboard = lb
+	lobby_changed.emit()
+
+## Host only: fold one finished match into the Hall of Fame and share it.
+func record_match(rows: Array, winners: Array) -> void:
+	if not hosting:
+		return
+	for row: Dictionary in rows:
+		if row.bot:
+			continue
+		var e: Dictionary = leaderboard.get(row.name, {"wins": 0, "games": 0, "score": 0, "best": 0, "kos": 0, "eggs": 0, "presents": 0})
+		e.games += 1
+		e.score += row.score
+		e.best = maxi(e.best, row.score)
+		e.kos += row.kills
+		e.eggs += row.eggs
+		e.presents += row.presents
+		if row.name in winners:
+			e.wins += 1
+		leaderboard[row.name] = e
+	var f := FileAccess.open(LEADERBOARD_FILE, FileAccess.WRITE)
+	if f != null:
+		f.store_string(JSON.stringify(leaderboard))
+	sync_leaderboard.rpc(leaderboard)
+
+## Names sorted by wins, then total score.
+func leaderboard_rows() -> Array:
+	var rows := []
+	for n: String in leaderboard:
+		var e: Dictionary = leaderboard[n].duplicate()
+		e["name"] = n
+		rows.append(e)
+	rows.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return a.wins > b.wins if a.wins != b.wins else a.score > b.score)
+	return rows
+
+func _load_leaderboard() -> void:
+	leaderboard = {}
+	if FileAccess.file_exists(LEADERBOARD_FILE):
+		var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(LEADERBOARD_FILE))
+		if data is Dictionary:
+			for n: String in data:
+				var e: Dictionary = data[n]
+				for k: String in e: # JSON numbers come back as floats
+					e[k] = int(e[k])
+				leaderboard[n] = e
 
 # ---------------------------------------------------------------- discovery
 

@@ -31,14 +31,15 @@ func _ready() -> void:
 		Net.my_info.name = "Host"
 		if Net.host() == OK:
 			Net.lobby.mode = int(_args.get("mode", "0"))
-			Net.lobby.bots = int(_args.get("bots", "0"))
+			Net.lobby.fill = int(_args.get("bots", "0")) + int(_args.get("wait-players", "1"))
+			Net.lobby.xmas = _args.has("xmas")
 			_autostart_pending = true
 			menu.show_lobby()
 		else:
 			print("AUTOHOST FAILED")
 	elif _args.has("autojoin"):
 		Net.my_info.name = "Client%d" % (randi() % 100)
-		Net.my_info.color = randi() % 8
+		Net.my_info.color = randi() % 20
 		Net.join(_args.autojoin)
 	if _args.has("quit-after"):
 		get_tree().create_timer(float(_args["quit-after"]), true, false, true).timeout.connect(get_tree().quit)
@@ -74,6 +75,7 @@ func _unhandled_input(event: InputEvent) -> void:
 func _on_match_start(config: Dictionary) -> void:
 	_free_match()
 	menu.hide_all()
+	Sfx.set_music(false)
 	joust = JoustMatch.new()
 	joust.name = "Match"
 	joust.config = config

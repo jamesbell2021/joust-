@@ -8,6 +8,7 @@ var listener: Node3D
 var _streams := {}
 var _pool: Array[AudioStreamPlayer] = []
 var _next := 0
+var _music: AudioStreamPlayer
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -26,8 +27,31 @@ func _ready() -> void:
 		"troll": _wav(_tone(0.8, 70.0, 45.0, true, 0.35, 1.2)),
 		"ui": _wav(_tone(0.05, 880.0, 880.0, true, 0.0, 8.0)),
 		"wave": _wav(_seq([[392.0, 0.1], [523.0, 0.1], [659.0, 0.1], [784.0, 0.25]], true)),
+		"prize": _wav(_seq([[523.0, 0.05], [659.0, 0.05], [784.0, 0.05], [1047.0, 0.05], [1319.0, 0.12]], true)),
+		"bank": _wav(_seq([[784.0, 0.06], [988.0, 0.06], [1175.0, 0.06], [1568.0, 0.2]], false)),
+		"shield": _wav(_tone(0.3, 300.0, 1200.0, false, 0.15, 3.0)),
+		"jingle": _wav(_seq([[1568.0, 0.07], [2093.0, 0.07], [1568.0, 0.07], [2093.0, 0.07], [1568.0, 0.07], [2093.0, 0.12]], false)),
+		"hoho": _wav(_seq([[196.0, 0.16], [165.0, 0.16], [131.0, 0.3]], true)),
 		"over": _wav(_seq([[523.0, 0.15], [392.0, 0.15], [330.0, 0.15], [262.0, 0.4]], true)),
 	}
+
+## Menu music is optional: drop any of these files in and it plays, looped.
+func set_music(on: bool) -> void:
+	if _music == null:
+		_music = AudioStreamPlayer.new()
+		_music.volume_db = -8.0
+		add_child(_music)
+		for path in ["res://music/golden_eggs_and_lava.mp3", "res://music/menu.mp3", "res://music/menu.ogg"]:
+			if ResourceLoader.exists(path):
+				_music.stream = load(path)
+				_music.stream.set("loop", true)
+				break
+	if _music.stream == null:
+		return
+	if on and not _music.playing:
+		_music.play()
+	elif not on:
+		_music.stop()
 
 ## pos = null plays flat (UI). With a position, volume falls off by distance
 ## to the camera: cheaper than a pool of AudioStreamPlayer3D nodes.

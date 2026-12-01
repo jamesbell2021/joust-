@@ -21,6 +21,8 @@ var invuln := 0.0
 var grabbed := false
 var grounded := false
 var rival: Rider = null
+var shield := false # one free lost clash (server-owned, set via s_effect)
+var turbo_t := 0.0
 var lance_h := 1.9
 var main_color := Color.WHITE
 var accent_color := Color.WHITE
@@ -50,6 +52,11 @@ var _wing_r: Node3D
 var _leg_l: Node3D
 var _leg_r: Node3D
 var _tip_mat: StandardMaterial3D
+var _shadow: MeshInstance3D
+var _bubble: MeshInstance3D
+var _carry: MeshInstance3D
+var _carry_n := 0
+static var _shadow_mat: StandardMaterial3D
 
 func setup(p_id: int, p_owner: int, p_info: Dictionary, p_joust: JoustMatch) -> void:
 	id = p_id
@@ -86,6 +93,54 @@ func setup(p_id: int, p_owner: int, p_info: Dictionary, p_joust: JoustMatch) -> 
 	_tip_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	(_rig.get_node("Tip") as MeshInstance3D).material_override = _tip_mat
 
+	# Blob shadow: grounds the mount and, more importantly, shows exactly what
+	# is beneath you, which is the main depth cue in a game about height.
+	if _shadow_mat == null:
+		_shadow_mat = StandardMaterial3D.new()
+		_shadow_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_shadow_mat.albedo_color = Color(0, 0, 0, 0.55)
+		_shadow_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(1.5, 1.5)
+	_shadow = MeshInstance3D.new()
+	_shadow.mesh = plane
+	_shadow.material_override = _shadow_mat
+	_shadow.top_level = true
+	add_child(_shadow)
+
+	var sphere := SphereMesh.new()
+	sphere.radius = 1.7
+	sphere.height = 3.4
+	sphere.radial_segments = 8
+	sphere.rings = 4
+	var bubble_mat := StandardMaterial3D.new()
+	bubble_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	bubble_mat.albedo_color = Color(0.3, 0.9, 1.0, 0.22)
+	bubble_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_bubble = MeshInstance3D.new()
+	_bubble.mesh = sphere
+	_bubble.material_override = bubble_mat
+	_bubble.position.y = 1.6
+	_bubble.visible = false
+	add_child(_bubble)
+	_carry = MeshInstance3D.new()
+	_carry.material_override = VoxelLib.glow_material()
+	_rig.add_child(_carry)
+
+## Presents carried (Steal Santa's Presents): a visible, tempting stack.
+func set_carry(n: int) -> void:
+	if n == _carry_n:
+		return
+	_carry_n = n
+	var d: Dictionary = MountModels.DIMS[info.mount]
+	var top: float = d.leg + d.bh
+	var wrap := [Color(0.9, 0.1, 0.1), Color(0.1, 0.75, 0.25), Color(1.0, 0.8, 0.1), Color(0.2, 0.5, 1.0)]
+	var boxes := []
+	for i in mini(n, 6):
+		boxes.append([-1.5 + (i % 2) * 0.6 - 0.3, top + i * 3.0, 5.0, 3, 3, 3, wrap[i % 4]])
+		boxes.append([-0.3 + (i % 2) * 0.6 - 0.3, top + i * 3.0 - 0.05, 4.95, 0.6, 3.1, 3.1, Color.WHITE])
+	_carry.mesh = VoxelLib.build(boxes, MountModels.V)
+
 func lance_y() -> float:
 	return global_position.y + lance_h
 
@@ -96,6 +151,7 @@ func _physics_process(delta: float) -> void:
 	if dead or joust.over: # freeze the tableau behind the results screen
 		return
 	invuln = maxf(invuln - delta, 0.0)
+	turbo_t = maxf(turbo_t - delta, 0.0)
 	if sim_local:
 		if human:
 			in_turn = Input.get_axis("turn_left", "turn_right")
@@ -143,7 +199,7 @@ func _simulate(delta: float) -> void:
 
 	var fwd := forward()
 	var hv := Vector3(velocity.x, 0.0, velocity.z)
-	var speed_k: float = stats.speed
+	var speed_k: float = float(stats.speed) * (Tuning.TURBO_SPEED if turbo_t > 0.0 else 1.0)
 	if grounded:
 		var fwd_speed := hv.dot(fwd)
 		var lateral := hv - fwd * fwd_speed
@@ -169,7 +225,7 @@ func _simulate(delta: float) -> void:
 		_register_flap()
 		if vy < 0.0:
 			vy *= Tuning.FALL_CANCEL
-		vy = minf(vy + float(stats.flap), Tuning.MAX_RISE)
+		vy = minf(vy + float(stats.flap) * (Tuning.TURBO_FLAP if turbo_t > 0.0 else 1.0), Tuning.MAX_RISE)
 		hv += fwd * Tuning.FLAP_FORWARD_BOOST
 
 	velocity = Vector3(hv.x, vy, hv.z)
@@ -287,6 +343,16 @@ func _animate(delta: float) -> void:
 		_neck.rotation.x = lerpf(_neck.rotation.x, -0.25, 1.0 - exp(-8.0 * delta))
 	if grounded:
 		_leg_angle = 0.0
+
+	var from := global_position + Vector3.UP * 0.5
+	var query := PhysicsRayQueryParameters3D.create(from, from + Vector3.DOWN * 50.0, 1)
+	var hit := get_world_3d().direct_space_state.intersect_ray(query)
+	var ground_y: float = hit.position.y if not hit.is_empty() else 0.0
+	_shadow.global_position = Vector3(global_position.x, ground_y + 0.07, global_position.z)
+	_shadow.scale = Vector3.ONE * lerpf(1.25, 0.55, clampf((global_position.y - ground_y) / 28.0, 0.0, 1.0))
+	_shadow.visible = _rig.visible
+	_bubble.visible = shield
+	_bubble.rotation.y += 0.05
 
 	# Lance tip = the "visual ruler": colour is relative to the nearest rival.
 	var tip := Color(0.9, 0.95, 1.0)

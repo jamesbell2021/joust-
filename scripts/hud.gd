@@ -29,6 +29,7 @@ func _draw() -> void:
 		return
 	var me: Rider = joust.riders.get(joust.local_id)
 	_draw_markers(me)
+	_draw_goals(me)
 	_draw_top_bar()
 	_draw_messages(me)
 	if joust.over:
@@ -98,6 +99,36 @@ func _draw_markers(me: Rider) -> void:
 			_arrow(edge[0], edge[1], 13.0, col)
 			_egg_icon(edge[0] - edge[1] * 24.0, 7.0, col)
 
+func _draw_goals(me: Rider) -> void:
+	var cam := joust.cam
+	var screen := Rect2(Vector2.ZERO, size).grow(-48.0)
+	for pk: Pickup in joust.pickups.values():
+		var wp := pk.get_global_transform_interpolated().origin
+		if cam.global_position.distance_to(wp) > 70.0:
+			continue
+		var sp := cam.unproject_position(wp)
+		if not cam.is_position_behind(wp) and screen.has_point(sp):
+			_bracket(sp, 12.0, pk.color)
+			if pk.kind != Pickup.Kind.PRESENT:
+				_text(sp + Vector2(0, -22), Pickup.LABELS[pk.kind], 13, pk.color, HORIZONTAL_ALIGNMENT_CENTER, 300)
+	if joust.santa != null:
+		_goal_marker(joust.santa_pos() + Vector3.UP * 3.0, "SANTA", Color(1.0, 0.25, 0.25))
+		var mine: Variant = joust.board.get(joust.local_id)
+		if me != null and mine != null and mine.carrying > 0:
+			_goal_marker(Vector3(0, Tuning.CENTRE_Y + 10.0, 0), "BANK HERE", Color(0.3, 1.0, 0.4))
+
+func _goal_marker(wp: Vector3, label: String, col: Color) -> void:
+	var cam := joust.cam
+	var sp := cam.unproject_position(wp)
+	var behind := cam.is_position_behind(wp)
+	if not behind and Rect2(Vector2.ZERO, size).grow(-60.0).has_point(sp):
+		_chevron(sp + Vector2(0, -8), Vector2.DOWN, 10.0, col)
+		_text(sp + Vector2(0, -22), "%s  %dm" % [label, int(cam.global_position.distance_to(wp))], 15, col, HORIZONTAL_ALIGNMENT_CENTER, 300)
+	else:
+		var edge := _edge_point(sp, behind)
+		_arrow(edge[0], edge[1], 20.0, col)
+		_text(edge[0] - edge[1] * 44.0 + Vector2(0, 6), label, 14, col, HORIZONTAL_ALIGNMENT_CENTER, 200)
+
 func _edge_point(sp: Vector2, behind: bool) -> Array:
 	var centre := size / 2.0
 	var dir := sp - centre
@@ -139,8 +170,12 @@ func _draw_top_bar() -> void:
 	var mine: Variant = joust.board.get(joust.local_id)
 	if mine != null:
 		var col: Color = Tuning.COLORS[mine.color]
-		_text(Vector2(16, 32), "%06d" % mine.score if joust.mode != JoustMatch.Mode.TEAM else "EGGS %d" % mine.eggs,
-				24, col, HORIZONTAL_ALIGNMENT_LEFT)
+		var label := "%06d" % mine.score
+		if joust.mode == JoustMatch.Mode.TEAM:
+			label = "EGGS %d" % mine.eggs
+		elif joust.mode == JoustMatch.Mode.SANTA:
+			label = "BANKED %d   CARRYING %d" % [mine.presents, mine.carrying]
+		_text(Vector2(16, 32), label, 24, col, HORIZONTAL_ALIGNMENT_LEFT)
 		# Remaining mounts as little voxel birds.
 		for i in maxi(mine.lives, 0):
 			var o := Vector2(150 + i * 26, 14)
@@ -164,10 +199,14 @@ func _draw_top_bar() -> void:
 	_text(Vector2(w / 2, 33), centre, 26, Color.WHITE)
 
 	# Compact scoreboard, top right.
-	var rows: Array = joust.board.values()
-	rows.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.score > b.score)
+	# With 20 players the full table would swamp the view: top six, plus you.
+	var rows := joust.ranked()
 	var y := 66.0
-	for b: Dictionary in rows:
+	for i in rows.size():
+		var b: Dictionary = rows[i]
+		if i >= 6 and (mine == null or b.name != mine.name or b.color != mine.color):
+			continue
+		_text(Vector2(w - 216, y), str(i + 1), 12, Color(1, 1, 1, 0.6), HORIZONTAL_ALIGNMENT_RIGHT, 30)
 		var col: Color = Tuning.TEAM_COLORS[b.team] if joust.mode == JoustMatch.Mode.TEAM else Tuning.COLORS[b.color]
 		if b.lives == 0:
 			col = col.darkened(0.6)
@@ -186,12 +225,17 @@ func _draw_top_bar() -> void:
 func _draw_messages(me: Rider) -> void:
 	var c := size / 2.0
 	if joust.banner_t > 0.0:
-		_text(c + Vector2(0, -120), joust.banner, 64, Color(1.0, 0.85, 0.2, clampf(joust.banner_t, 0.0, 1.0)), HORIZONTAL_ALIGNMENT_CENTER, 1000)
+		_text(c + Vector2(0, -120), joust.banner, 64 if joust.banner.length() < 18 else 32, Color(1.0, 0.85, 0.2, clampf(joust.banner_t, 0.0, 1.0)), HORIZONTAL_ALIGNMENT_CENTER, 1000)
 	if joust.over:
 		return
 	if me != null:
 		if me.grabbed:
 			_text(c + Vector2(0, 150), "GRABBED!  MASH FLAP!", 34, Tuning.TIP_BELOW, HORIZONTAL_ALIGNMENT_CENTER, 800)
+		elif me.shield or me.turbo_t > 0.0:
+			var status := "SHIELD" if me.shield else ""
+			if me.turbo_t > 0.0:
+				status += ("   " if status != "" else "") + "TURBO %.0f" % ceilf(me.turbo_t)
+			_text(Vector2(c.x, size.y - 60), status, 22, Color(0.3, 0.9, 1.0), HORIZONTAL_ALIGNMENT_CENTER, 600)
 		elif joust.age < 9.0:
 			_text(Vector2(c.x, size.y - 60), "A / D  bank      W / S  speed      SPACE  flap      -      the HIGHER lance wins",
 					16, Color(1, 1, 1, 0.8), HORIZONTAL_ALIGNMENT_CENTER, 1000)
@@ -210,18 +254,32 @@ func _draw_messages(me: Rider) -> void:
 		_text(c + Vector2(0, 150), "Fresh mount incoming...", 24, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, 800)
 
 func _draw_results() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.6))
+	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.68))
 	var c := size / 2.0
-	_text(Vector2(c.x, 150), joust.results.get("title", ""), 56, Color(1.0, 0.85, 0.2), HORIZONTAL_ALIGNMENT_CENTER, 1100)
-	var rows: Array = joust.board.values()
-	rows.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.score > b.score)
-	var y := 230.0
-	_text(Vector2(c.x, y), "%-16s %8s %6s %6s" % ["KNIGHT", "SCORE", "KOs", "EGGS"], 18, Color(1, 1, 1, 0.6), HORIZONTAL_ALIGNMENT_CENTER, 700)
-	for b: Dictionary in rows:
-		y += 32.0
+	_text(Vector2(c.x, 110), joust.results.get("title", ""), 56, Color(1.0, 0.85, 0.2), HORIZONTAL_ALIGNMENT_CENTER, 1100)
+	var santa_mode := joust.mode == JoustMatch.Mode.SANTA
+	var rows := joust.ranked()
+	var left := c.x - 430.0
+	var y := 170.0
+	_text(Vector2(left, y), "KNIGHT", 16, Color(1, 1, 1, 0.6), HORIZONTAL_ALIGNMENT_LEFT, 200)
+	_text(Vector2(left + 330, y), "SCORE", 16, Color(1, 1, 1, 0.6), HORIZONTAL_ALIGNMENT_RIGHT, 100)
+	_text(Vector2(left + 400, y), "KOs", 16, Color(1, 1, 1, 0.6), HORIZONTAL_ALIGNMENT_RIGHT, 60)
+	_text(Vector2(left + 480, y), "GIFTS" if santa_mode else "EGGS", 16, Color(1, 1, 1, 0.6), HORIZONTAL_ALIGNMENT_RIGHT, 70)
+	for i in mini(rows.size(), 12):
+		var b: Dictionary = rows[i]
+		y += 27.0
 		var col: Color = Tuning.TEAM_COLORS[b.team] if joust.mode == JoustMatch.Mode.TEAM else Tuning.COLORS[b.color]
-		_text(Vector2(c.x - 180, y), b.name, 22, col, HORIZONTAL_ALIGNMENT_LEFT, 240)
-		_text(Vector2(c.x + 60, y), str(b.score), 22, Color.WHITE, HORIZONTAL_ALIGNMENT_RIGHT, 120)
-		_text(Vector2(c.x + 140, y), str(b.kills), 22, Color.WHITE, HORIZONTAL_ALIGNMENT_RIGHT, 80)
-		_text(Vector2(c.x + 220, y), str(b.eggs), 22, Color.WHITE, HORIZONTAL_ALIGNMENT_RIGHT, 80)
-	_text(Vector2(c.x, size.y - 60), "Returning to lobby...", 18, Color(1, 1, 1, 0.7))
+		_text(Vector2(left, y), "%d.  %s" % [i + 1, b.name], 19, col, HORIZONTAL_ALIGNMENT_LEFT, 240)
+		_text(Vector2(left + 330, y), str(b.score), 19, Color.WHITE, HORIZONTAL_ALIGNMENT_RIGHT, 100)
+		_text(Vector2(left + 400, y), str(b.kills), 19, Color.WHITE, HORIZONTAL_ALIGNMENT_RIGHT, 60)
+		_text(Vector2(left + 480, y), str(b.presents if santa_mode else b.eggs), 19, Color.WHITE, HORIZONTAL_ALIGNMENT_RIGHT, 70)
+	# Prize-giving.
+	var x := c.x + 110.0
+	y = 170.0
+	_text(Vector2(x, y), "PRIZES", 16, Color(1, 1, 1, 0.6), HORIZONTAL_ALIGNMENT_LEFT, 200)
+	for award: Array in joust.results.get("awards", []):
+		y += 30.0
+		_text(Vector2(x, y), award[0], 19, Color(1.0, 0.85, 0.2), HORIZONTAL_ALIGNMENT_LEFT, 330)
+		y += 22.0
+		_text(Vector2(x, y), "%s  -  %s" % [award[1], award[2]], 15, Tuning.COLORS[award[3]], HORIZONTAL_ALIGNMENT_LEFT, 380)
+	_text(Vector2(c.x, size.y - 40), "Returning to lobby...", 18, Color(1, 1, 1, 0.7))

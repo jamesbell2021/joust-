@@ -48,6 +48,25 @@ func think(r: Rider, joust: JoustMatch, delta: float) -> void:
 				goal = e.global_position + Vector3.UP * 0.3
 				have_target = true
 
+	# Prizes and presents are worth a detour for anything that can use them.
+	if collects_eggs and not have_target:
+		var best_p := 34.0
+		for pk: Pickup in joust.pickups.values():
+			var d := pos.distance_to(pk.global_position)
+			if d < best_p and pk.global_position.y > 2.0:
+				best_p = d
+				goal = pk.global_position + Vector3.UP * 0.3
+				have_target = true
+	if collects_eggs and not have_target and joust.mode == JoustMatch.Mode.SANTA:
+		var carrying: int = joust.board[r.id].carrying if joust.board.has(r.id) else 0
+		if carrying >= 1:
+			goal = Vector3(0.0, Tuning.CENTRE_Y + 0.5, 0.0) # go and bank at the tree
+		else:
+			# Aim where the sleigh WILL be, and arrive just above it.
+			var lead := clampf(pos.distance_to(joust.santa_pos()) / 12.0, 0.0, 4.0)
+			goal = joust.santa_pos(lead) + Vector3.UP * 1.5
+		have_target = true
+
 	if not have_target:
 		var foe: Rider = joust.nearest_hostile(r, AGGRO[tier])
 		if foe != null:
@@ -58,11 +77,11 @@ func think(r: Rider, joust: JoustMatch, delta: float) -> void:
 	var flat_to_wander := Vector2(_wander.x - pos.x, _wander.z - pos.z).length()
 	if _wander_t <= 0.0 or flat_to_wander < 4.0:
 		var ang := randf() * TAU
-		var rad := randf_range(5.0, 30.0)
-		_wander = Vector3(cos(ang) * rad, randf_range(8.0, 28.0), sin(ang) * rad)
+		var rad := randf_range(5.0, Tuning.ARENA_RADIUS - 12.0)
+		_wander = Vector3(cos(ang) * rad, randf_range(8.0, 36.0), sin(ang) * rad)
 		_wander_t = randf_range(4.0, 8.0)
 		_alt_noise = randf_range(-1.5, 1.5) * float(2 - tier)
-		_ceiling = randf_range(20.0, 32.0)
+		_ceiling = randf_range(22.0, 40.0)
 
 	# Stay off the energy field and out of the troll's reach.
 	if Vector2(pos.x, pos.z).length() > Tuning.ARENA_RADIUS - 7.0:
