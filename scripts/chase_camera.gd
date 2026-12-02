@@ -15,6 +15,10 @@ var target: Node3D
 var trauma := 0.0
 var _yaw := 0.0
 var _orbit := 0.0
+## Spectator orbit (while respawning). Wider on Sky Islands, whose hanging
+## rocks would otherwise sit right in the camera's path.
+var orbit_radius := 34.0
+var orbit_height := 26.0
 
 func _ready() -> void:
 	# Moved every rendered frame, so it must not be physics-interpolated.
@@ -51,7 +55,7 @@ func _process(delta: float) -> void:
 	else:
 		# No one to follow (spectating / between lives): slow arena orbit.
 		_orbit += delta * 0.15
-		var want := Vector3(sin(_orbit) * 34.0, 26.0, cos(_orbit) * 34.0)
+		var want := Vector3(sin(_orbit) * orbit_radius, orbit_height, cos(_orbit) * orbit_radius)
 		global_position = global_position.lerp(want, 1.0 - exp(-1.5 * delta))
 		look_at(Vector3(0, 12, 0))
 	rotation.z = roll + (randf() - 0.5) * trauma * trauma * 0.12

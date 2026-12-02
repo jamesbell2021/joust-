@@ -336,7 +336,7 @@ func _draw_results() -> void:
 	var mvp: String = joust.results.get("mvp", "")
 	if mvp != "" and rows.size() > 0:
 		var b: Dictionary = rows[0]
-		_text(Vector2(c.x, 118), "MVP  %s   -   %d points, %d knock-offs, best streak %d" % [mvp, b.score, b.kills, b.best_streak],
+		_text(Vector2(c.x, 118), "MVP  %s   -   %d points, %d knock-off%s, best streak %d" % [mvp, b.score, b.kills, "" if b.kills == 1 else "s", b.best_streak],
 				20, Tuning.COLORS[int(joust.results.get("mvp_color", 0))], HORIZONTAL_ALIGNMENT_CENTER, 1100)
 	var left := maxf(40.0, c.x - 600.0)
 	var tw := 700.0
@@ -347,7 +347,7 @@ func _draw_results() -> void:
 		var hof: Dictionary = Net.leaderboard.get(me.name, {})
 		var line := "You finished %s of %d" % [_ordinal(place), rows.size()]
 		if not hof.is_empty():
-			line += "   -   Hall of Fame: %d win%s from %d games" % [hof.wins, "" if hof.wins == 1 else "s", hof.games]
+			line += "   -   Hall of Fame: %d win%s from %d game%s" % [hof.wins, "" if hof.wins == 1 else "s", hof.games, "" if hof.games == 1 else "s"]
 		_text(Vector2(left, y + 40), line, 20, Ui.CREAM, HORIZONTAL_ALIGNMENT_LEFT, 800)
 	# Prize-giving.
 	var x := left + tw + 50.0

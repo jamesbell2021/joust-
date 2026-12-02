@@ -73,6 +73,9 @@ func _ready() -> void:
 		santa = Santa.new()
 		add_child(santa)
 	cam = ChaseCamera.new()
+	if arena.map == Arena.SKY:
+		cam.orbit_radius = 74.0
+		cam.orbit_height = 34.0
 	add_child(cam)
 	cam.make_current()
 	Sfx.listener = cam
