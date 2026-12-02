@@ -237,7 +237,9 @@ func _draw_messages(me: Rider) -> void:
 				status += ("   " if status != "" else "") + "TURBO %.0f" % ceilf(me.turbo_t)
 			_text(Vector2(c.x, size.y - 60), status, 22, Color(0.3, 0.9, 1.0), HORIZONTAL_ALIGNMENT_CENTER, 600)
 		elif joust.age < 9.0:
-			_text(Vector2(c.x, size.y - 60), "A / D  bank      W / S  speed      SPACE  flap      -      the HIGHER lance wins",
+			var hint := "Left thumb: steer and speed      Tap right side: FLAP      -      the HIGHER lance wins" \
+					if TouchControls.wanted() else "A / D  bank      W / S  speed      SPACE  flap      -      the HIGHER lance wins"
+			_text(Vector2(c.x, size.y - 24 if TouchControls.wanted() else size.y - 60), hint,
 					16, Color(1, 1, 1, 0.8), HORIZONTAL_ALIGNMENT_CENTER, 1000)
 		return
 	var mine: Variant = joust.board.get(joust.local_id)

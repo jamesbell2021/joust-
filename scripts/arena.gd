@@ -49,7 +49,7 @@ func _build_environment() -> void:
 	env.fog_enabled = true
 	env.fog_light_color = Color(0.10, 0.06, 0.26)
 	env.fog_density = 0.004
-	env.glow_enabled = true
+	env.glow_enabled = not OS.has_feature("mobile") # glow is the costliest pass on phone GPUs
 	env.glow_intensity = 0.7
 	var we := WorldEnvironment.new()
 	we.environment = env
@@ -249,7 +249,7 @@ func _build_snow() -> void:
 	flake.size = Vector3.ONE * 0.09
 	_snow.mesh = flake
 	_snow.material_override = VoxelLib.glow_material()
-	_snow.amount = 500
+	_snow.amount = 220 if OS.has_feature("mobile") else 500
 	_snow.lifetime = 7.0
 	_snow.preprocess = 7.0
 	_snow.local_coords = false

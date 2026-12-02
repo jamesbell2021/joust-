@@ -63,14 +63,25 @@ func _process(delta: float) -> void:
 			else:
 				print("[MENU] online=%s players=%d servers=%s music=%s" % [Net.online, Net.players.size(), Net.servers.keys(), Sfx._track if Sfx._music and Sfx._music.playing else "-"])
 
+func _notification(what: int) -> void:
+	# Android back button / gesture: leave the match, or quit from the menu.
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		if joust != null:
+			_leave_match()
+		else:
+			get_tree().quit()
+
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel") and joust != null:
-		# Host leaving ends the match for everyone; a client just drops out.
-		if Net.hosting:
-			Net.finish_match()
-		else:
-			Net.leave()
-			_on_disconnected("")
+		_leave_match()
+
+func _leave_match() -> void:
+	# Host leaving ends the match for everyone; a client just drops out.
+	if Net.hosting:
+		Net.finish_match()
+	else:
+		Net.leave()
+		_on_disconnected("")
 
 func _on_match_start(config: Dictionary) -> void:
 	_free_match()

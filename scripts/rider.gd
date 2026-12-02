@@ -39,6 +39,10 @@ var net_yaw := 0.0
 var net_bank := 0.0
 
 var _flap_cd := 0.0
+## A tap that lands during the cooldown is held this long and fires as soon
+## as the cooldown ends, so mashing never silently eats a flap.
+var _flap_buffer := 0.0
+const FLAP_BUFFER := 0.15
 var _was_grabbed := false
 var _seen_flaps := 0
 var _wing := 0.0
@@ -180,7 +184,12 @@ func _physics_process(delta: float) -> void:
 
 func _simulate(delta: float) -> void:
 	_flap_cd -= delta
-	var want_flap := in_flap and _flap_cd <= 0.0
+	_flap_buffer -= delta
+	if in_flap:
+		_flap_buffer = FLAP_BUFFER
+	var want_flap := _flap_buffer > 0.0 and _flap_cd <= 0.0
+	if want_flap:
+		_flap_buffer = 0.0
 
 	if grabbed:
 		# Held by the troll: dragged down, each flap is a struggle upwards.

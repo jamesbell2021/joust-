@@ -74,6 +74,8 @@ func _ready() -> void:
 	hud = Hud.new()
 	hud.joust = self
 	layer.add_child(hud)
+	if TouchControls.wanted():
+		layer.add_child(TouchControls.new())
 	var me: Variant = config.players.get(multiplayer.get_unique_id())
 	if me != null:
 		local_id = me.slot
