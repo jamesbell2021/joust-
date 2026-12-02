@@ -6,23 +6,31 @@ extends Control
 
 var joust: JoustMatch
 var _font: Font
+var _title: Font
+
+## Player options (saved by the menu).
+static var show_brackets := true
+## Phones: the trophy button toggles the full score table.
+static var table_touch := false
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_font = ThemeDB.fallback_font
+	_font = Ui.font
+	_title = Ui.title_font
 
 func _process(_delta: float) -> void:
 	queue_redraw()
 
-func _text(pos: Vector2, text: String, font_size: int, color: Color, align: int = HORIZONTAL_ALIGNMENT_CENTER, width: float = 600.0) -> void:
+func _text(pos: Vector2, text: String, font_size: int, color: Color, align: int = HORIZONTAL_ALIGNMENT_CENTER, width: float = 600.0, f: Font = null) -> void:
+	var fnt := f if f != null else _font
 	var p := pos
 	if align == HORIZONTAL_ALIGNMENT_CENTER:
 		p.x -= width / 2.0
 	elif align == HORIZONTAL_ALIGNMENT_RIGHT:
 		p.x -= width
-	draw_string_outline(_font, p, text, align, width, font_size, 6, Color(0, 0, 0, 0.85))
-	draw_string(_font, p, text, align, width, font_size, color)
+	draw_string_outline(fnt, p, text, align, width, font_size, maxi(5, font_size / 5), Color(0, 0, 0, 0.85))
+	draw_string(fnt, p, text, align, width, font_size, color)
 
 func _draw() -> void:
 	if joust == null or joust.cam == null or size.x < 200.0 or size.y < 200.0:
@@ -33,7 +41,12 @@ func _draw() -> void:
 	_draw_top_bar()
 	_draw_messages(me)
 	if joust.over:
-		_draw_results()
+		if Time.get_ticks_msec() - joust.over_ms < 1600:
+			_text(size / 2.0 + Vector2(0, -60), "FINISH!", 110, Ui.GOLD, HORIZONTAL_ALIGNMENT_CENTER, 1100, _title)
+		else:
+			_draw_results()
+	elif Input.is_action_pressed("scoreboard") or table_touch:
+		_draw_table()
 
 # ------------------------------------------------------------ world markers
 
@@ -64,8 +77,9 @@ func _draw_markers(me: Rider) -> void:
 			if dist > 55.0:
 				continue
 			var h := clampf(1000.0 / dist, 14.0, 80.0)
-			_bracket(sp, h, col)
-			if foe and me != null:
+			if show_brackets:
+				_bracket(sp, h, col)
+			if show_brackets and foe and me != null:
 				var dy := me.lance_y() - r.lance_y()
 				if dy < -Tuning.CLASH_LEVEL: # they are above me
 					_chevron(sp + Vector2(0, -h - 10), Vector2.UP, 9.0, col)
@@ -73,8 +87,10 @@ func _draw_markers(me: Rider) -> void:
 					_chevron(sp + Vector2(0, h + 10), Vector2.DOWN, 9.0, col)
 				else:
 					draw_line(sp + Vector2(-9, -h - 8), sp + Vector2(9, -h - 8), col, 3.0)
+			if r.id == joust.crown_id:
+				_crown_icon(sp + Vector2(0, -h - 30), 12.0)
 			if dist < 30.0:
-				_text(sp + Vector2(0, h + 30), r.info.name, 13, Color(1, 1, 1, 0.8), HORIZONTAL_ALIGNMENT_CENTER, 200)
+				_text(sp + Vector2(0, h + 30), r.info.name, 15, Color(1, 1, 1, 0.85), HORIZONTAL_ALIGNMENT_CENTER, 200)
 		elif foe and dist < 45.0:
 			var edge := _edge_point(sp, behind)
 			_arrow(edge[0], edge[1], 16.0, col)
@@ -108,7 +124,8 @@ func _draw_goals(me: Rider) -> void:
 			continue
 		var sp := cam.unproject_position(wp)
 		if not cam.is_position_behind(wp) and screen.has_point(sp):
-			_bracket(sp, 12.0, pk.color)
+			if show_brackets:
+				_bracket(sp, 12.0, pk.color)
 			if pk.kind != Pickup.Kind.PRESENT:
 				_text(sp + Vector2(0, -22), Pickup.LABELS[pk.kind], 13, pk.color, HORIZONTAL_ALIGNMENT_CENTER, 300)
 	if joust.santa != null:
@@ -211,12 +228,14 @@ func _draw_top_bar() -> void:
 		if b.lives == 0:
 			col = col.darkened(0.6)
 		draw_rect(Rect2(w - 210, y - 12, 12, 12), col)
-		_text(Vector2(w - 190, y), b.name, 14, Color(1, 1, 1, 0.9), HORIZONTAL_ALIGNMENT_LEFT, 120)
-		_text(Vector2(w - 14, y), str(b.score), 14, Color(1, 1, 1, 0.9), HORIZONTAL_ALIGNMENT_RIGHT, 70)
+		if joust.board.get(joust.crown_id) == b:
+			_crown_icon(Vector2(w - 230, y - 6), 7.0)
+		_text(Vector2(w - 190, y), b.name, 16, Color(1, 1, 1, 0.9), HORIZONTAL_ALIGNMENT_LEFT, 120)
+		_text(Vector2(w - 14, y), str(b.score), 16, Color(1, 1, 1, 0.9), HORIZONTAL_ALIGNMENT_RIGHT, 70)
 		y += 20.0
 
 	y = size.y - 24.0
-	for line: Array in joust.feed:
+	for line: Array in ([] if joust.over else joust.feed):
 		_text(Vector2(16, y), line[0], 14, Color(1, 1, 1, clampf(line[1], 0.0, 1.0)), HORIZONTAL_ALIGNMENT_LEFT)
 		y -= 20.0
 
@@ -224,8 +243,8 @@ func _draw_top_bar() -> void:
 
 func _draw_messages(me: Rider) -> void:
 	var c := size / 2.0
-	if joust.banner_t > 0.0:
-		_text(c + Vector2(0, -120), joust.banner, 64 if joust.banner.length() < 18 else 32, Color(1.0, 0.85, 0.2, clampf(joust.banner_t, 0.0, 1.0)), HORIZONTAL_ALIGNMENT_CENTER, 1000)
+	if joust.banner_t > 0.0 and not joust.over and not (Input.is_action_pressed("scoreboard") or table_touch):
+		_text(c + Vector2(0, -120), joust.banner, 72 if joust.banner.length() < 18 else 40, Color(1.0, 0.85, 0.2, clampf(joust.banner_t, 0.0, 1.0)), HORIZONTAL_ALIGNMENT_CENTER, 1100, _title)
 	if joust.over:
 		return
 	if me != null:
@@ -237,8 +256,8 @@ func _draw_messages(me: Rider) -> void:
 				status += ("   " if status != "" else "") + "TURBO %.0f" % ceilf(me.turbo_t)
 			_text(Vector2(c.x, size.y - 60), status, 22, Color(0.3, 0.9, 1.0), HORIZONTAL_ALIGNMENT_CENTER, 600)
 		elif joust.age < 9.0:
-			var hint := "Left thumb: steer and speed      Tap right side: FLAP      -      the HIGHER lance wins" \
-					if TouchControls.wanted() else "A / D  bank      W / S  speed      SPACE  flap      -      the HIGHER lance wins"
+			var hint := "Left thumb: steer      Tap right side: FLAP      Trophy: scores      -      the HIGHER lance wins" \
+					if TouchControls.wanted() else "A / D  bank      W / S  speed      SPACE  flap      TAB  scores      -      the HIGHER lance wins"
 			_text(Vector2(c.x, size.y - 24 if TouchControls.wanted() else size.y - 60), hint,
 					16, Color(1, 1, 1, 0.8), HORIZONTAL_ALIGNMENT_CENTER, 1000)
 		return
@@ -255,33 +274,96 @@ func _draw_messages(me: Rider) -> void:
 	elif joust.age > 1.5:
 		_text(c + Vector2(0, 150), "Fresh mount incoming...", 24, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, 800)
 
-func _draw_results() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.68))
-	var c := size / 2.0
-	_text(Vector2(c.x, 110), joust.results.get("title", ""), 56, Color(1.0, 0.85, 0.2), HORIZONTAL_ALIGNMENT_CENTER, 1100)
-	var santa_mode := joust.mode == JoustMatch.Mode.SANTA
-	var rows := joust.ranked()
-	var left := c.x - 430.0
-	var y := 170.0
-	_text(Vector2(left, y), "KNIGHT", 16, Color(1, 1, 1, 0.6), HORIZONTAL_ALIGNMENT_LEFT, 200)
-	_text(Vector2(left + 330, y), "SCORE", 16, Color(1, 1, 1, 0.6), HORIZONTAL_ALIGNMENT_RIGHT, 100)
-	_text(Vector2(left + 400, y), "KOs", 16, Color(1, 1, 1, 0.6), HORIZONTAL_ALIGNMENT_RIGHT, 60)
-	_text(Vector2(left + 480, y), "GIFTS" if santa_mode else "EGGS", 16, Color(1, 1, 1, 0.6), HORIZONTAL_ALIGNMENT_RIGHT, 70)
-	for i in mini(rows.size(), 12):
+func _crown_icon(c: Vector2, s: float) -> void:
+	var pts := PackedVector2Array([c + Vector2(-s, s * 0.6), c + Vector2(-s, -s * 0.5), c + Vector2(-s * 0.5, 0),
+			c + Vector2(0, -s * 0.8), c + Vector2(s * 0.5, 0), c + Vector2(s, -s * 0.5), c + Vector2(s, s * 0.6)])
+	draw_colored_polygon(pts, Ui.GOLD)
+	draw_polyline(pts + PackedVector2Array([pts[0]]), Color(0, 0, 0, 0.7), 2.0)
+
+func _row_color(b: Dictionary) -> Color:
+	return Tuning.TEAM_COLORS[b.team] if joust.mode == JoustMatch.Mode.TEAM else Tuning.COLORS[b.color]
+
+## Columns shared by the live table and the match report.
+func _columns() -> Array:
+	var gifts := joust.mode == JoustMatch.Mode.SANTA
+	return [["SCORE", "score", 90], ["KOs", "kills", 60], ["GIFTS" if gifts else "EGGS", "presents" if gifts else "eggs", 70],
+			["FALLS", "lava", 66], ["STREAK", "best_streak", 74], ["PRIZES", "prizes", 70]]
+
+func _table_rows(x: float, y: float, w: float, rows: Array, max_rows: int, row_h: float) -> float:
+	var cols := _columns()
+	_text(Vector2(x + 44, y), "KNIGHT", 15, Color(1, 1, 1, 0.55), HORIZONTAL_ALIGNMENT_LEFT, 200)
+	var cx := x + w
+	for i in range(cols.size() - 1, -1, -1):
+		_text(Vector2(cx, y), cols[i][0], 15, Color(1, 1, 1, 0.55), HORIZONTAL_ALIGNMENT_RIGHT, cols[i][2])
+		cx -= cols[i][2]
+	var me: Variant = joust.board.get(joust.local_id)
+	for i in mini(rows.size(), max_rows):
 		var b: Dictionary = rows[i]
-		y += 27.0
-		var col: Color = Tuning.TEAM_COLORS[b.team] if joust.mode == JoustMatch.Mode.TEAM else Tuning.COLORS[b.color]
-		_text(Vector2(left, y), "%d.  %s" % [i + 1, b.name], 19, col, HORIZONTAL_ALIGNMENT_LEFT, 240)
-		_text(Vector2(left + 330, y), str(b.score), 19, Color.WHITE, HORIZONTAL_ALIGNMENT_RIGHT, 100)
-		_text(Vector2(left + 400, y), str(b.kills), 19, Color.WHITE, HORIZONTAL_ALIGNMENT_RIGHT, 60)
-		_text(Vector2(left + 480, y), str(b.presents if santa_mode else b.eggs), 19, Color.WHITE, HORIZONTAL_ALIGNMENT_RIGHT, 70)
+		y += row_h
+		if me != null and b == me:
+			draw_rect(Rect2(x - 8, y - row_h * 0.72, w + 16, row_h), Color(1.0, 0.8, 0.15, 0.16))
+		var col := _row_color(b)
+		if b.lives == 0:
+			col = col.darkened(0.45)
+		_text(Vector2(x, y), str(i + 1), 18, Color(1, 1, 1, 0.6), HORIZONTAL_ALIGNMENT_LEFT, 40)
+		_text(Vector2(x + 44, y), b.name, 20, col, HORIZONTAL_ALIGNMENT_LEFT, 220)
+		if joust.board.get(joust.crown_id) == b:
+			_crown_icon(Vector2(x + 30, y - 7), 7.0)
+		cx = x + w
+		for k in range(cols.size() - 1, -1, -1):
+			_text(Vector2(cx, y), str(b.get(cols[k][1], 0)), 20, Color.WHITE, HORIZONTAL_ALIGNMENT_RIGHT, cols[k][2])
+			cx -= cols[k][2]
+	return y
+
+## Hold TAB (or tap the trophy on phones): the whole field, mid-match.
+func _draw_table() -> void:
+	var rows := joust.ranked()
+	var w := 700.0
+	var x := (size.x - w) / 2.0
+	var h := 90.0 + mini(rows.size(), 20) * 26.0
+	var top := maxf(60.0, (size.y - h) / 2.0)
+	draw_style_box(Ui.box(Color(0.05, 0.03, 0.11, 0.9), Color(1.0, 0.8, 0.15, 0.5), 2, 10), Rect2(x - 24, top - 10, w + 48, h + 10))
+	_text(Vector2(size.x / 2.0, top + 34), "SCORES", 34, Ui.GOLD, HORIZONTAL_ALIGNMENT_CENTER, 600, _title)
+	_table_rows(x, top + 66, w, rows, 20, 26.0)
+
+## The after-match report: winner and MVP, every knight's stats, your own
+## line, and the prize-giving.
+func _draw_results() -> void:
+	draw_rect(Rect2(Vector2.ZERO, size), Color(0.02, 0.01, 0.05, 0.78))
+	var c := size / 2.0
+	_text(Vector2(c.x, 84), joust.results.get("title", ""), 64, Ui.GOLD, HORIZONTAL_ALIGNMENT_CENTER, 1200, _title)
+	var rows := joust.ranked()
+	var mvp: String = joust.results.get("mvp", "")
+	if mvp != "" and rows.size() > 0:
+		var b: Dictionary = rows[0]
+		_text(Vector2(c.x, 118), "MVP  %s   -   %d points, %d knock-offs, best streak %d" % [mvp, b.score, b.kills, b.best_streak],
+				20, Tuning.COLORS[int(joust.results.get("mvp_color", 0))], HORIZONTAL_ALIGNMENT_CENTER, 1100)
+	var left := maxf(40.0, c.x - 600.0)
+	var tw := 700.0
+	var y := _table_rows(left, 168, tw, rows, 14, 27.0)
+	var me: Variant = joust.board.get(joust.local_id)
+	if me != null:
+		var place := rows.find(me) + 1
+		var hof: Dictionary = Net.leaderboard.get(me.name, {})
+		var line := "You finished %s of %d" % [_ordinal(place), rows.size()]
+		if not hof.is_empty():
+			line += "   -   Hall of Fame: %d win%s from %d games" % [hof.wins, "" if hof.wins == 1 else "s", hof.games]
+		_text(Vector2(left, y + 40), line, 20, Ui.CREAM, HORIZONTAL_ALIGNMENT_LEFT, 800)
 	# Prize-giving.
-	var x := c.x + 110.0
-	y = 170.0
-	_text(Vector2(x, y), "PRIZES", 16, Color(1, 1, 1, 0.6), HORIZONTAL_ALIGNMENT_LEFT, 200)
+	var x := left + tw + 50.0
+	y = 168.0
+	_text(Vector2(x, y), "PRIZES", 15, Color(1, 1, 1, 0.55), HORIZONTAL_ALIGNMENT_LEFT, 200)
 	for award: Array in joust.results.get("awards", []):
 		y += 30.0
-		_text(Vector2(x, y), award[0], 19, Color(1.0, 0.85, 0.2), HORIZONTAL_ALIGNMENT_LEFT, 330)
+		if y > size.y - 90:
+			break
+		_text(Vector2(x, y), award[0], 22, Ui.GOLD, HORIZONTAL_ALIGNMENT_LEFT, 360, _title)
 		y += 22.0
-		_text(Vector2(x, y), "%s  -  %s" % [award[1], award[2]], 15, Tuning.COLORS[award[3]], HORIZONTAL_ALIGNMENT_LEFT, 380)
-	_text(Vector2(c.x, size.y - 40), "Returning to lobby...", 18, Color(1, 1, 1, 0.7))
+		_text(Vector2(x, y), "%s  -  %s" % [award[1], award[2]], 16, Tuning.COLORS[award[3]], HORIZONTAL_ALIGNMENT_LEFT, 400)
+	_text(Vector2(c.x, size.y - 32), "Back to the lobby in a moment...", 18, Color(1, 1, 1, 0.6))
+
+func _ordinal(n: int) -> String:
+	var suffix := "th"
+	if n % 100 < 11 or n % 100 > 13:
+		suffix = ["th", "st", "nd", "rd", "th", "th", "th", "th", "th", "th"][n % 10]
+	return "%d%s" % [n, suffix]

@@ -9,6 +9,7 @@ func _init() -> void:
 		"turn_right": [_key(KEY_D), _key(KEY_RIGHT), _axis(JOY_AXIS_LEFT_X, 1.0)],
 		"thrust": [_key(KEY_W), _key(KEY_UP), _axis(JOY_AXIS_LEFT_Y, -1.0)],
 		"brake": [_key(KEY_S), _key(KEY_DOWN), _axis(JOY_AXIS_LEFT_Y, 1.0)],
+		"scoreboard": [_key(KEY_TAB), _btn(JOY_BUTTON_BACK)],
 		"flap": [_key(KEY_SPACE), _btn(JOY_BUTTON_A), _btn(JOY_BUTTON_RIGHT_SHOULDER), _axis(JOY_AXIS_TRIGGER_RIGHT, 1.0)],
 	}
 	for action: String in defs:

@@ -9,6 +9,7 @@ extends Node
 
 var menu: JoustMenu
 var joust: JoustMatch
+var backdrop: MenuBackdrop
 var _args := {}
 var _autostart_pending := false
 var _log_t := 0.0
@@ -21,6 +22,7 @@ func _ready() -> void:
 		_args[kv[0]] = kv[1] if kv.size() > 1 else "1"
 	AIBrain.debug_low = _args.has("test-low")
 	AIBrain.debug_autopilot = _args.has("autopilot")
+	_show_backdrop()
 	menu = JoustMenu.new()
 	add_child(menu)
 	Net.match_start.connect(_on_match_start)
@@ -32,7 +34,10 @@ func _ready() -> void:
 		if Net.host() == OK:
 			Net.lobby.mode = int(_args.get("mode", "0"))
 			Net.lobby.fill = int(_args.get("bots", "0")) + int(_args.get("wait-players", "1"))
-			Net.lobby.xmas = _args.has("xmas")
+			# Christmas follows the clock unless a test forces it either way.
+			if _args.has("xmas") or _args.has("noxmas"):
+				Net.lobby.xmas = _args.has("xmas")
+			Net.lobby.map = int(_args.get("map", "0"))
 			_autostart_pending = true
 			menu.show_lobby()
 		else:
@@ -83,8 +88,19 @@ func _leave_match() -> void:
 		Net.leave()
 		_on_disconnected("")
 
+func _show_backdrop() -> void:
+	if backdrop == null:
+		backdrop = MenuBackdrop.new()
+		add_child(backdrop)
+
+func _hide_backdrop() -> void:
+	if backdrop != null:
+		backdrop.queue_free()
+		backdrop = null
+
 func _on_match_start(config: Dictionary) -> void:
 	_free_match()
+	_hide_backdrop()
 	menu.hide_all()
 	joust = JoustMatch.new()
 	joust.name = "Match"
@@ -93,10 +109,12 @@ func _on_match_start(config: Dictionary) -> void:
 
 func _on_match_end() -> void:
 	_free_match()
+	_show_backdrop()
 	menu.show_lobby()
 
 func _on_disconnected(reason: String) -> void:
 	_free_match()
+	_show_backdrop()
 	menu.show_main(reason)
 
 func _free_match() -> void:

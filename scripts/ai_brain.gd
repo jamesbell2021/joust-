@@ -60,7 +60,11 @@ func think(r: Rider, joust: JoustMatch, delta: float) -> void:
 	if collects_eggs and not have_target and joust.mode == JoustMatch.Mode.SANTA:
 		var carrying: int = joust.board[r.id].carrying if joust.board.has(r.id) else 0
 		if carrying >= 1:
-			goal = Vector3(0.0, Tuning.CENTRE_Y + 0.5, 0.0) # go and bank at the tree
+			# Bank at the tree: come in high, then stop flapping over the
+			# ledge and drop onto it, beside the trunk rather than into it.
+			var spot := Vector3(cos(r.id * 1.7) * 5.5, 0.0, sin(r.id * 1.7) * 5.5)
+			var flat_d := Vector2(pos.x - spot.x, pos.z - spot.z).length()
+			goal = spot + Vector3.UP * (Tuning.CENTRE_Y + 4.0 if flat_d > 7.0 else Tuning.CENTRE_Y - 2.0)
 		else:
 			# Aim where the sleigh WILL be, and arrive just above it.
 			var lead := clampf(pos.distance_to(joust.santa_pos()) / 12.0, 0.0, 4.0)

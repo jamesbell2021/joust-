@@ -23,7 +23,7 @@ var my_info := {"name": "Knight", "mount": 0, "color": 0}
 var players := {} # peer id -> {name, mount, color, team, slot}
 ## fill = minimum riders in a match; bots top the roster up to it, so a lone
 ## host (or a small class) always gets a full, lively arena.
-var lobby := {"mode": 0, "fill": 8, "xmas": false, "name": "Joust"}
+var lobby := {"mode": 0, "fill": 8, "xmas": false, "map": 0, "name": "Joust"}
 ## Hall of Fame, keyed by player name. Lives on the HOST machine and is
 ## pushed to everyone in its lobby, so a LAN party shares one table.
 var leaderboard := {}
@@ -37,7 +37,14 @@ var _udp_out: PacketPeerUDP
 var _udp_in: PacketPeerUDP
 var _beacon_t := 0.0
 
+## Christmas runs from 1 December to Twelfth Night (6 January), read from
+## the computer's clock. The host can still untick it in the lobby.
+static func christmas_season() -> bool:
+	var d := Time.get_date_dict_from_system()
+	return d.month == 12 or (d.month == 1 and d.day <= 6)
+
 func _ready() -> void:
+	lobby.xmas = christmas_season()
 	multiplayer.peer_connected.connect(func(_id: int) -> void: pass)
 	multiplayer.peer_disconnected.connect(_on_peer_disconnected)
 	multiplayer.connected_to_server.connect(_on_connected)
@@ -156,7 +163,8 @@ func begin_match() -> void:
 	if not hosting or in_match:
 		return
 	var config := {"mode": lobby.mode, "bots": maxi(0, int(lobby.fill) - players.size()), "seed": randi(),
-			"xmas": bool(lobby.xmas) or int(lobby.mode) == 3, "players": players.duplicate(true)}
+			"xmas": bool(lobby.xmas) or int(lobby.mode) == 3, "map": int(lobby.get("map", 0)),
+			"players": players.duplicate(true)}
 	start_match.rpc(config)
 
 ## Host only.
@@ -218,13 +226,14 @@ func record_match(rows: Array, winners: Array) -> void:
 	for row: Dictionary in rows:
 		if row.bot:
 			continue
-		var e: Dictionary = leaderboard.get(row.name, {"wins": 0, "games": 0, "score": 0, "best": 0, "kos": 0, "eggs": 0, "presents": 0})
+		var e: Dictionary = leaderboard.get(row.name, {"wins": 0, "games": 0, "score": 0, "best": 0, "kos": 0, "eggs": 0, "presents": 0, "streak": 0})
 		e.games += 1
 		e.score += row.score
 		e.best = maxi(e.best, row.score)
 		e.kos += row.kills
 		e.eggs += row.eggs
 		e.presents += row.presents
+		e.streak = maxi(int(e.get("streak", 0)), int(row.get("best_streak", 0)))
 		if row.name in winners:
 			e.wins += 1
 		leaderboard[row.name] = e

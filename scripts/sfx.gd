@@ -9,6 +9,9 @@ var _streams := {}
 var _pool: Array[AudioStreamPlayer] = []
 var _next := 0
 var _music: AudioStreamPlayer
+## Recorded-style voice lines (synthesised by tools/voices.py): a random
+## variant plays each time so twenty knights don't all grunt identically.
+var _variants := {}
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -16,6 +19,7 @@ func _ready() -> void:
 		var p := AudioStreamPlayer.new()
 		add_child(p)
 		_pool.append(p)
+	_load_variants()
 	_streams = {
 		"flap": _wav(_tone(0.09, 320.0, 140.0, false, 0.85, 5.0)),
 		"clash": _wav(_tone(0.28, 1400.0, 500.0, true, 0.35, 6.0)),
@@ -32,8 +36,20 @@ func _ready() -> void:
 		"shield": _wav(_tone(0.3, 300.0, 1200.0, false, 0.15, 3.0)),
 		"jingle": _wav(_seq([[1568.0, 0.07], [2093.0, 0.07], [1568.0, 0.07], [2093.0, 0.07], [1568.0, 0.07], [2093.0, 0.12]], false)),
 		"hoho": _wav(_seq([[196.0, 0.16], [165.0, 0.16], [131.0, 0.3]], true)),
+		"burn": _wav(_tone(0.9, 900.0, 300.0, false, 0.92, 2.5)),
+		"crown": _wav(_seq([[784.0, 0.08], [1047.0, 0.08], [1319.0, 0.08], [1568.0, 0.3]], true)),
 		"over": _wav(_seq([[523.0, 0.15], [392.0, 0.15], [330.0, 0.15], [262.0, 0.4]], true)),
 	}
+
+func _load_variants() -> void:
+	for spec in [["oof", 5], ["aargh", 2]]:
+		var list := []
+		for i in spec[1]:
+			var path := "res://sfx/%s_%d.ogg" % [spec[0], i + 1]
+			if ResourceLoader.exists(path):
+				list.append(load(path))
+		if not list.is_empty():
+			_variants[spec[0]] = list
 
 ## Music, all composed in tools/compose.py:
 ##   "menu"        menu + lobby
@@ -73,6 +89,9 @@ func set_music(track: String) -> void:
 ## pos = null plays flat (UI). With a position, volume falls off by distance
 ## to the camera: cheaper than a pool of AudioStreamPlayer3D nodes.
 func play(sound: String, pos: Variant = null, volume_db: float = 0.0) -> void:
+	if _variants.has(sound):
+		var pick: Array = _variants[sound]
+		_streams[sound] = pick[randi() % pick.size()]
 	if not _streams.has(sound):
 		return
 	var vol := volume_db - 8.0

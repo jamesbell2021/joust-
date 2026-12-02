@@ -109,35 +109,46 @@ static func _build_parts(mount: int, main: Color, accent: Color, knight: Color) 
 	_box(b, -hw, top - 1, -2, bw, 1, 4, accent)
 	_box(b, -hw - 1, top - 4, -2, 1, 3, 4, accent)
 	_box(b, hw, top - 4, -2, 1, 3, 4, accent)
+	parts.append(_grid_part("Body", b, Vector3.ZERO))
+
+	# Knight, head and lance are separate parts so a dismount can throw them
+	# off as individual ragdoll bodies.
 	# Knight: bright steel so the rider reads against the mount, with a cape
 	# in the PLAYER colour on his back, which is what the chase cam looks at.
-	_box(b, -2, top, -1, 4, 5, 3, steel)
-	_box(b, -3, top + 3, -1, 1, 2, 3, silver)
-	_box(b, 2, top + 3, -1, 1, 2, 3, silver)
-	_box(b, 2, top + 2, -3, 1, 1, 2, steel)
-	_box(b, -hw - 2, top - 5, -1, 1, 4, 2, knight.darkened(0.2))
-	_box(b, hw + 1, top - 5, -1, 1, 4, 2, knight.darkened(0.2))
-	_box(b, -4, top, -2, 1, 4, 4, accent) # shield
-	_box(b, -4, top + 1, -1, 1, 2, 2, main)
-	_box(b, -2, top + 1, 2, 4, 4, 1, main) # cape
-	_box(b, -2, top - 1, 3, 4, 3, 1, main)
-	_box(b, -2, top + 5, -2, 4, 4, 4, silver) # helmet
-	_box(b, -2, top + 6, -2, 4, 1, 1, black) # visor slit
+	var k := {}
+	_box(k, -2, top, -1, 4, 5, 3, steel)
+	_box(k, -3, top + 3, -1, 1, 2, 3, silver)
+	_box(k, 2, top + 3, -1, 1, 2, 3, silver)
+	_box(k, 2, top + 2, -3, 1, 1, 2, steel)
+	_box(k, -hw - 2, top - 5, -1, 1, 4, 2, knight.darkened(0.2))
+	_box(k, hw + 1, top - 5, -1, 1, 4, 2, knight.darkened(0.2))
+	_box(k, -4, top, -2, 1, 4, 4, accent) # shield
+	_box(k, -4, top + 1, -1, 1, 2, 2, main)
+	_box(k, -2, top + 1, 2, 4, 4, 1, main) # cape
+	_box(k, -2, top - 1, 3, 4, 3, 1, main)
+	parts.append(_grid_part("Knight", k, Vector3(0, top, 0)))
+
+	var h := {}
+	_box(h, -2, top + 5, -2, 4, 4, 4, silver) # helmet
+	_box(h, -2, top + 6, -2, 4, 1, 1, black) # visor slit
 	if xmas:
 		var red := Color(0.9, 0.06, 0.08)
-		_box(b, -3, top + 9, -3, 6, 1, 6, feather) # fur trim
-		_box(b, -2, top + 10, -2, 4, 2, 4, red)
-		_box(b, -1, top + 12, -1, 2, 2, 3, red)
-		_box(b, -1, top + 13, 2, 2, 1, 2, red)
-		_box(b, -1, top + 12, 4, 2, 2, 2, feather) # bobble
+		_box(h, -3, top + 9, -3, 6, 1, 6, feather) # fur trim
+		_box(h, -2, top + 10, -2, 4, 2, 4, red)
+		_box(h, -1, top + 12, -1, 2, 2, 3, red)
+		_box(h, -1, top + 13, 2, 2, 1, 2, red)
+		_box(h, -1, top + 12, 4, 2, 2, 2, feather) # bobble
 	else:
-		_box(b, -1, top + 9, -2, 2, 1, 5, accent) # plume
-		_box(b, -1, top + 10, -1, 2, 1, 4, accent)
-		_box(b, -1, top + 8, 2, 2, 1, 2, accent)
-	# Lance.
-	_box(b, hw + 1, top + 3, -19, 1, 1, 22, silver)
-	_box(b, hw, top + 2, -3, 3, 3, 1, accent)
-	parts.append(_grid_part("Body", b, Vector3.ZERO))
+		_box(h, -1, top + 9, -2, 2, 1, 5, accent) # plume
+		_box(h, -1, top + 10, -1, 2, 1, 4, accent)
+		_box(h, -1, top + 8, 2, 2, 1, 2, accent)
+	parts.append(_grid_part("Head", h, Vector3(0, top + 5, 0)))
+
+	var l := {}
+	_box(l, hw + 1, top + 3, -19, 1, 1, 22, silver)
+	_box(l, hw, top + 2, -3, 3, 3, 1, accent)
+	parts.append(_grid_part("Lance", l, Vector3(hw + 1.5, top + 3.5, -2)))
+
 
 	# ---- Neck + head: S-curve neck, rounded head, beak, eyes.
 	var n := {}
@@ -181,18 +192,18 @@ static func _build_parts(mount: int, main: Color, accent: Color, knight: Color) 
 	parts.append(_grid_part("WingL", _mirror_x(w), Vector3(-hw, wy + 0.5, 0)))
 
 	# ---- Legs: feathered thigh, backward knee, splayed three-toed foot.
-	var l := {}
+	var lg := {}
 	var lx := maxi(hw - 2, 1)
 	var knee := leg / 2
-	_box(l, lx, leg - 2, -1, 1, 3, 2, main)
-	_box(l, lx, knee, 0, 1, leg - 2 - knee, 1, gold)
-	_put(l, Vector3i(lx, knee, 1), gold.darkened(0.15))
-	_box(l, lx, 1, 0, 1, knee - 1, 1, gold.darkened(0.1))
-	_box(l, lx, 0, -2, 1, 1, 3, gold)
-	_put(l, Vector3i(lx - 1, 0, -2), gold)
-	_put(l, Vector3i(lx + 1, 0, -2), gold)
-	parts.append(_grid_part("LegR", l, Vector3(lx + 0.5, leg, 0)))
-	parts.append(_grid_part("LegL", _mirror_x(l), Vector3(-lx - 0.5, leg, 0)))
+	_box(lg, lx, leg - 2, -1, 1, 3, 2, main)
+	_box(lg, lx, knee, 0, 1, leg - 2 - knee, 1, gold)
+	_put(lg, Vector3i(lx, knee, 1), gold.darkened(0.15))
+	_box(lg, lx, 1, 0, 1, knee - 1, 1, gold.darkened(0.1))
+	_box(lg, lx, 0, -2, 1, 1, 3, gold)
+	_put(lg, Vector3i(lx - 1, 0, -2), gold)
+	_put(lg, Vector3i(lx + 1, 0, -2), gold)
+	parts.append(_grid_part("LegR", lg, Vector3(lx + 0.5, leg, 0)))
+	parts.append(_grid_part("LegL", _mirror_x(lg), Vector3(-lx - 0.5, leg, 0)))
 
 	# ---- Lance tip: own mesh so Rider can recolour it (the height "ruler").
 	parts.append({"name": "Tip", "pivot": Vector3.ZERO,

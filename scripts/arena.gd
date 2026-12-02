@@ -5,6 +5,15 @@ extends Node3D
 
 const LAVA_SHADER := preload("res://shaders/lava.gdshader")
 const FIELD_SHADER := preload("res://shaders/field.gdshader")
+const CLOUD_SHADER := preload("res://shaders/clouds.gdshader")
+const WATERFALL_SHADER := preload("res://shaders/waterfall.gdshader")
+
+enum { MAGMA, SKY }
+const MAP_NAMES := ["Magma Cavern", "Sky Islands"]
+
+var map := MAGMA
+## What the kill feed says when someone drops off the bottom of this map.
+var fall_text := "fell to the lava"
 
 var spawn_points: Array[Vector3] = []
 var _field_mat: ShaderMaterial
@@ -12,14 +21,22 @@ var _flash := 0.0
 var xmas := false
 var _snow: CPUParticles3D
 
-func build(seed_value: int, p_xmas: bool = false) -> void:
+func build(seed_value: int, p_xmas: bool = false, p_map: int = MAGMA) -> void:
 	xmas = p_xmas
+	map = p_map
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_value
-	_build_environment()
-	_build_lava()
-	_build_platforms(rng)
-	_build_cavern(rng)
+	if map == SKY:
+		fall_text = "fell through the clouds"
+		_build_sky_environment()
+		_build_cloud_sea()
+		_build_islands(rng, _platform_defs())
+		_build_far_mountains(rng)
+	else:
+		_build_environment()
+		_build_lava()
+		_build_platforms(rng, _platform_defs())
+		_build_cavern(rng)
 	_build_field()
 	if xmas:
 		spawn_points.remove_at(0) # the tree stands on the centre spawn
@@ -77,10 +94,10 @@ func _build_lava() -> void:
 	mi.material_override = mat
 	add_child(mi)
 
-func _build_platforms(rng: RandomNumberGenerator) -> void:
-	# [top-centre, radius x, radius z]
-	# Six rings of ledges at staggered heights: something to land on (and
-	# fight over) at every altitude, with clear lava gaps between them.
+## [top-centre, radius x, radius z]. Six rings of ledges at staggered heights:
+## something to land on (and fight over) at every altitude, with clear gaps
+## between them. Both maps share this layout, so spawns and AI work on either.
+func _platform_defs() -> Array:
 	var defs := [[Vector3(0, Tuning.CENTRE_Y, 0), Tuning.CENTRE_R, Tuning.CENTRE_R]]
 	var rings := [[6, 27.0, 7, 6.5, 5.5, 0.0], [6, 42.0, 20, 6.5, 5.0, 0.52], [4, 19.0, 30, 4.5, 4.5, 0.4],
 			[6, 50.0, 10, 5.5, 4.5, 0.52], [3, 35.0, 35, 5.0, 5.0, 1.2], [5, 47.0, 31, 4.5, 4.0, 0.2]]
@@ -88,7 +105,36 @@ func _build_platforms(rng: RandomNumberGenerator) -> void:
 		for i in int(ring[0]):
 			var a: float = i * TAU / ring[0] + ring[5]
 			defs.append([Vector3(roundf(cos(a) * ring[1]), ring[2], roundf(sin(a) * ring[1])), ring[3], ring[4]])
+	return defs
 
+func _add_spawns(c: Vector3, rx: float) -> void:
+	spawn_points.append(c + Vector3.UP * 0.5)
+	if rx > 6.0:
+		spawn_points.append(c + Vector3(rx * 0.5, 0.5, 0))
+		spawn_points.append(c + Vector3(-rx * 0.5, 0.5, 0))
+
+func _solid(mesh: ArrayMesh, mat: Material) -> void:
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.material_override = mat
+	var body := StaticBody3D.new()
+	body.collision_layer = 1
+	body.collision_mask = 0
+	var shape := CollisionShape3D.new()
+	shape.shape = mesh.create_trimesh_shape()
+	body.add_child(shape)
+	body.add_child(mi)
+	add_child(body)
+
+func _deco(boxes: Array, mat: Material) -> void:
+	if boxes.is_empty():
+		return
+	var mi := MeshInstance3D.new()
+	mi.mesh = VoxelLib.build(boxes)
+	mi.material_override = mat
+	add_child(mi)
+
+func _build_platforms(rng: RandomNumberGenerator, defs: Array) -> void:
 	var basalt := Color(0.16, 0.15, 0.2)
 	var rock := []
 	var glow := []
@@ -113,27 +159,9 @@ func _build_platforms(rng: RandomNumberGenerator) -> void:
 				rock.append([c.x + i - 0.5, c.y - 0.25, c.z + j - 0.5, 1, 0.25, 1, VoxelLib.jitter(cap, 0.14, rng)])
 				glow.append([c.x + i - 0.4, c.y - depth - 0.12, c.z + j - 0.4, 0.8, 0.12, 0.8,
 						VoxelLib.jitter(Color(1.0, 0.45, 0.08), 0.3, rng)])
-		spawn_points.append(c + Vector3.UP * 0.5)
-		if rx > 6.0:
-			spawn_points.append(c + Vector3(rx * 0.5, 0.5, 0))
-			spawn_points.append(c + Vector3(-rx * 0.5, 0.5, 0))
-
-	var mesh := VoxelLib.build(rock)
-	var mi := MeshInstance3D.new()
-	mi.mesh = mesh
-	mi.material_override = VoxelLib.lit_material()
-	var body := StaticBody3D.new()
-	body.collision_layer = 1
-	body.collision_mask = 0
-	var shape := CollisionShape3D.new()
-	shape.shape = mesh.create_trimesh_shape()
-	body.add_child(shape)
-	body.add_child(mi)
-	add_child(body)
-	var gi := MeshInstance3D.new()
-	gi.mesh = VoxelLib.build(glow)
-	gi.material_override = VoxelLib.glow_material()
-	add_child(gi)
+		_add_spawns(c, rx)
+	_solid(VoxelLib.build(rock), VoxelLib.lit_material())
+	_deco(glow, VoxelLib.glow_material())
 
 func _build_cavern(rng: RandomNumberGenerator) -> void:
 	var obsidian := Color(0.11, 0.10, 0.19)
@@ -262,3 +290,160 @@ func _build_snow() -> void:
 	_snow.initial_velocity_max = 4.5
 	_snow.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	add_child(_snow)
+
+# ================================================================ Sky Islands
+
+func _build_sky_environment() -> void:
+	var sky_mat := ProceduralSkyMaterial.new()
+	sky_mat.sky_top_color = Color(0.13, 0.30, 0.62)
+	sky_mat.sky_horizon_color = Color(0.78, 0.84, 0.96)
+	sky_mat.ground_horizon_color = Color(0.78, 0.84, 0.96)
+	sky_mat.ground_bottom_color = Color(0.55, 0.60, 0.82)
+	sky_mat.sun_angle_max = 25.0
+	var sky := Sky.new()
+	sky.sky_material = sky_mat
+	var env := Environment.new()
+	env.background_mode = Environment.BG_SKY
+	env.sky = sky
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.58, 0.66, 0.86)
+	env.ambient_light_energy = 0.85
+	env.fog_enabled = true
+	env.fog_light_color = Color(0.74, 0.81, 0.95)
+	env.fog_density = 0.0055
+	env.fog_sky_affect = 0.25
+	env.glow_enabled = not OS.has_feature("mobile")
+	env.glow_intensity = 0.45
+	var we := WorldEnvironment.new()
+	we.environment = env
+	add_child(we)
+	var sun := DirectionalLight3D.new()
+	sun.rotation_degrees = Vector3(-38, 35, 0)
+	sun.light_color = Color(1.0, 0.93, 0.80)
+	sun.light_energy = 1.25
+	add_child(sun)
+	# Light bounced up off the clouds: same altitude cue as the magma glow.
+	var bounce := DirectionalLight3D.new()
+	bounce.rotation_degrees = Vector3(80, 0, 0)
+	bounce.light_color = Color(0.70, 0.80, 1.0)
+	bounce.light_energy = 0.45
+	add_child(bounce)
+
+func _build_cloud_sea() -> void:
+	var plane := PlaneMesh.new()
+	plane.size = Vector2.ONE * 700.0
+	var mi := MeshInstance3D.new()
+	mi.mesh = plane
+	var mat := ShaderMaterial.new()
+	mat.shader = CLOUD_SHADER
+	mi.material_override = mat
+	mi.position.y = 0.2
+	add_child(mi)
+
+func _build_islands(rng: RandomNumberGenerator, defs: Array) -> void:
+	var grass := Color(0.30, 0.66, 0.26)
+	var dirt := Color(0.42, 0.29, 0.18)
+	var rock_hi := Color(0.46, 0.40, 0.50)
+	var rock_lo := Color(0.28, 0.24, 0.36)
+	var vine := Color(0.14, 0.46, 0.22)
+	var flowers := [Color(1.0, 0.35, 0.8), Color(1.0, 0.85, 0.2), Color(0.35, 0.9, 1.0), Color(1.0, 1.0, 1.0)]
+	var biolum := [Color(0.25, 0.95, 1.0), Color(0.85, 0.35, 1.0)]
+	var rock := []
+	var deco := []
+	var glow := []
+	var falls := []
+	for idx in defs.size():
+		var def: Array = defs[idx]
+		var c: Vector3 = def[0]
+		var rx: float = def[1]
+		var rz: float = def[2]
+		for i in range(-int(rx) - 1, int(rx) + 2):
+			for j in range(-int(rz) - 1, int(rz) + 2):
+				var d := sqrt(pow(i / rx, 2.0) + pow(j / rz, 2.0)) + rng.randf_range(-0.07, 0.07)
+				if d >= 1.0:
+					continue
+				var x := c.x + i - 0.5
+				var z := c.z + j - 0.5
+				# Islands hang like upside-down mountains: deepest in the middle.
+				var depth := 1.2 + pow(1.0 - d, 0.8) * rx * 1.5 + rng.randf() * 1.2
+				var mid := c.y - 0.6 - depth * 0.45
+				rock.append([x, c.y - depth, z, 1, mid - (c.y - depth), 1, VoxelLib.jitter(rock_lo, 0.2, rng)])
+				rock.append([x, mid, z, 1, c.y - 0.6 - mid, 1, VoxelLib.jitter(rock_hi, 0.18, rng)])
+				rock.append([x, c.y - 0.6, z, 1, 0.35, 1, VoxelLib.jitter(dirt, 0.2, rng)])
+				var top := Color(0.94, 0.96, 1.0) if xmas and rng.randf() > 0.06 else VoxelLib.jitter(grass, 0.18, rng)
+				rock.append([x, c.y - 0.25, z, 1, 0.25, 1, top])
+				if not xmas and d < 0.85 and rng.randf() < 0.05:
+					deco.append([x + 0.35, c.y, z + 0.35, 0.3, 0.3, 0.3, flowers[rng.randi() % flowers.size()]])
+				if d > 0.8 and rng.randf() < 0.2:
+					var length := rng.randf_range(2.0, 7.0)
+					deco.append([x + 0.38, c.y - 0.6 - length, z + 0.38, 0.24, length, 0.24, VoxelLib.jitter(vine, 0.25, rng)])
+					if rng.randf() < 0.35:
+						glow.append([x + 0.3, c.y - 0.75 - length, z + 0.3, 0.4, 0.4, 0.4, biolum[rng.randi() % 2]])
+				if rng.randf() < 0.05:
+					glow.append([x + 0.3, c.y - depth - 0.25, z + 0.3, 0.4, 0.3, 0.4, biolum[rng.randi() % 2]])
+		# Trees near the rim of the bigger islands (decoration, no collision).
+		if rx >= 5.5 and idx > 0:
+			for t in rng.randi_range(1, 2):
+				var ang := rng.randf() * TAU
+				var p := c + Vector3(cos(ang) * rx * 0.62, 0, sin(ang) * rz * 0.62)
+				_tree_boxes(deco, p, rng)
+		# Every fourth island pours a waterfall off its edge into the clouds.
+		if idx % 4 == 1:
+			var ang := rng.randf() * TAU
+			var e := c + Vector3(cos(ang) * (rx - 0.2), 0, sin(ang) * (rz - 0.2))
+			falls.append([e.x - 0.8, 0.0, e.z - 0.8, 1.6, c.y - 0.3, 1.6, Color.WHITE])
+		_add_spawns(c, rx)
+	_solid(VoxelLib.build(rock), VoxelLib.lit_material())
+	_deco(deco, VoxelLib.lit_material())
+	_deco(glow, VoxelLib.glow_material())
+	if not falls.is_empty():
+		var mi := MeshInstance3D.new()
+		mi.mesh = VoxelLib.build(falls)
+		var mat := ShaderMaterial.new()
+		mat.shader = WATERFALL_SHADER
+		mi.material_override = mat
+		add_child(mi)
+
+func _tree_boxes(out: Array, base: Vector3, rng: RandomNumberGenerator) -> void:
+	var h := rng.randf_range(2.5, 4.5)
+	out.append([base.x - 0.25, base.y, base.z - 0.25, 0.5, h, 0.5, Color(0.40, 0.26, 0.15)])
+	var leaf: Color = [Color(0.10, 0.62, 0.50), Color(0.35, 0.75, 0.25), Color(0.75, 0.30, 0.70)][rng.randi() % 3]
+	var w := rng.randf_range(2.2, 3.2)
+	out.append([base.x - w / 2, base.y + h - 0.6, base.z - w / 2, w, 1.4, w, VoxelLib.jitter(leaf, 0.12, rng)])
+	out.append([base.x - w / 3, base.y + h + 0.8, base.z - w / 3, w / 1.5, 1.0, w / 1.5, VoxelLib.jitter(leaf.lightened(0.15), 0.12, rng)])
+	if xmas:
+		out.append([base.x - w / 2, base.y + h + 0.79, base.z - w / 2, w, 0.12, w, Color(0.95, 0.97, 1.0)])
+
+## The skyline: huge floating spires well outside the arena, hung with vines
+## and fading into the haze. Pure decoration.
+func _build_far_mountains(rng: RandomNumberGenerator) -> void:
+	var boxes := []
+	var block := 3.0
+	for m in 18:
+		var ang := m * TAU / 18.0 + rng.randf_range(-0.12, 0.12)
+		var r := rng.randf_range(95.0, 185.0)
+		var cx := cos(ang) * r
+		var cz := sin(ang) * r
+		var w := rng.randf_range(7.0, 17.0)
+		var h := rng.randf_range(28.0, 72.0)
+		var top := rng.randf_range(25.0, 70.0)
+		var levels := int(h / block)
+		for k in levels:
+			var t := float(k) / levels # 0 = top, 1 = bottom tip
+			var width := w * (1.0 - pow(t, 1.8)) * rng.randf_range(0.9, 1.05) + 1.0
+			var y := top - (k + 1) * block
+			var col := Color(0.42, 0.38, 0.52).lerp(Color(0.26, 0.24, 0.36), t)
+			boxes.append([cx - width / 2, y, cz - width / 2, width, block, width, VoxelLib.jitter(col, 0.12, rng)])
+		var cap := Color(0.94, 0.96, 1.0) if xmas else Color(0.32, 0.66, 0.30)
+		boxes.append([cx - w / 2 - 0.5, top - 0.6, cz - w / 2 - 0.5, w + 1.0, 1.2, w + 1.0, cap])
+		for v in 6:
+			var side := rng.randi() % 4
+			var off := rng.randf_range(-w / 2, w / 2)
+			var vx := cx + (off if side < 2 else (w / 2 if side == 2 else -w / 2))
+			var vz := cz + (off if side >= 2 else (w / 2 if side == 0 else -w / 2))
+			var length := rng.randf_range(8.0, 22.0)
+			boxes.append([vx - 0.4, top - 0.6 - length, vz - 0.4, 0.8, length, 0.8, Color(0.16, 0.48, 0.24)])
+	var mi := MeshInstance3D.new()
+	mi.mesh = VoxelLib.build(boxes)
+	mi.material_override = VoxelLib.lit_material()
+	add_child(mi)

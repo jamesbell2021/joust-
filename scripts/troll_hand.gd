@@ -6,6 +6,7 @@ extends Node3D
 enum { IDLE, RISING, HOLD, RETREAT }
 
 var state := IDLE
+var enabled := true
 var target_id := -1
 var net_pos := Vector3(0, -Tuning.HAND_DEPTH, 0)
 
@@ -19,6 +20,7 @@ var _last_state := IDLE
 
 func _ready() -> void:
 	position = net_pos
+	visible = enabled
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 7
 	var rock := Color(0.32, 0.07, 0.04)
@@ -59,6 +61,8 @@ func _physics_process(delta: float) -> void:
 		finger.rotation.x = float(finger.get_meta("dir")) * lerpf(-0.45, 0.95, _curl)
 
 func server_tick(delta: float, joust: JoustMatch) -> void:
+	if not enabled:
+		return
 	# Track how long each rider has loitered in the danger band.
 	for r: Rider in joust.riders.values():
 		if r.global_position.y < Tuning.HAND_TRIGGER_Y and not r.dead:

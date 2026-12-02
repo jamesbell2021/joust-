@@ -81,6 +81,7 @@ const TURBO_SPEED := 1.35
 const TURBO_FLAP := 1.2
 const STREAK_AT := 3
 const STREAK_BOUNTY := 500
+const CROWN_BOUNTY := 300
 const SANTA_SPEED := 0.2 # radians per second round the circuit
 const SANTA_HIT_DIST := 3.6
 const SANTA_SPILL := 4

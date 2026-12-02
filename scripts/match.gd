@@ -34,6 +34,12 @@ var over := false
 var results := {}
 var feed: Array = [] # [text, seconds left]
 var age := 0.0
+## Current leader (FFA / Santa): wears a crown and is worth a bounty.
+var crown_id := -1
+## Real-time ms when the match ended (results appear after the slow-mo finish).
+var over_ms := 0
+## True once the slow-mo finish is done and the scene freezes for the results.
+var frozen := false
 
 # --- server only ---
 var _peer_rider := {}
@@ -58,8 +64,10 @@ func _ready() -> void:
 	MountModels.xmas = config.xmas
 	arena = Arena.new()
 	add_child(arena)
-	arena.build(config.seed, config.xmas)
+	arena.build(config.seed, config.xmas, int(config.get("map", 0)))
 	hand = TrollHand.new()
+	# The Lava Troll lives in the magma; the Sky Islands have no lava for him.
+	hand.enabled = arena.map == Arena.MAGMA
 	add_child(hand)
 	if mode == Mode.SANTA:
 		santa = Santa.new()
@@ -86,6 +94,7 @@ func _ready() -> void:
 		get_tree().create_timer(0.5).timeout.connect(_server_start)
 
 func _exit_tree() -> void:
+	Fx.base_scale = 1.0
 	Engine.time_scale = 1.0
 
 # ============================================================ shared helpers
@@ -190,7 +199,7 @@ func _physics_process(delta: float) -> void:
 			time_left = maxf(time_left - delta, 0.0)
 		if _tick % SNAPSHOT_EVERY == 0:
 			var me: Rider = riders.get(local_id)
-			if me != null and me.sim_local:
+			if me != null and me.sim_local and not over:
 				var s := me.get_state()
 				c_state.rpc_id(1, s[0], s[1], s[2], s[3], s[4], s[5])
 
@@ -213,7 +222,7 @@ func _server_start() -> void:
 		var team := 0 if team_counts[0] <= team_counts[1] else 1
 		team_counts[team] += 1
 		board[31 + i] = _board_entry("Bot %s" % Tuning.COLOR_NAMES[color], color, team, randi() % 3, true, 1)
-	s_board.rpc(board)
+	_push_board()
 	for rid: int in board:
 		_spawn_roster(rid)
 	_started = true
@@ -222,10 +231,24 @@ func _server_start() -> void:
 	elif mode != Mode.COOP:
 		s_banner.rpc("JOUST!")
 
+## Server: send the scoreboard and re-check who wears the crown.
+func _push_board() -> void:
+	s_board.rpc(board)
+	if mode != Mode.FFA and mode != Mode.SANTA:
+		return
+	var best := -1
+	var best_score := 0
+	for rid: int in board:
+		if board[rid].score > best_score:
+			best_score = board[rid].score
+			best = rid
+	if best != crown_id and best >= 0:
+		s_crown.rpc(best, crown_id)
+
 func _board_entry(p_name: String, color: int, team: int, mount: int, bot: bool, peer: int) -> Dictionary:
 	return {"name": p_name, "color": color, "team": team, "mount": mount, "bot": bot, "peer": peer,
 			"score": 0, "eggs": 0, "kills": 0, "lava": 0, "grabs": 0, "bounces": 0, "prizes": 0,
-			"presents": 0, "carrying": 0, "streak": 0,
+			"presents": 0, "carrying": 0, "streak": 0, "best_streak": 0, "crowns": 0,
 			"lives": -1 if mode == Mode.TEAM or mode == Mode.SANTA else Tuning.START_LIVES}
 
 func _info_of(rid: int) -> Dictionary:
@@ -337,10 +360,12 @@ func _kill(victim: Rider, killer_id: int, cause: int) -> void:
 	_brains.erase(vid)
 	s_kill.rpc(vid, killer_id, pos, cause, info)
 	var bounty := 0
+	var ended_rampage := false
 	if board.has(vid):
 		var vb: Dictionary = board[vid]
 		if vb.streak >= Tuning.STREAK_AT:
 			bounty = Tuning.STREAK_BOUNTY
+			ended_rampage = true
 		vb.streak = 0
 		# Everything you were carrying goes flying: the richer, the juicier.
 		for i in mini(vb.carrying, Tuning.MAX_CARRY_SPILL):
@@ -352,12 +377,18 @@ func _kill(victim: Rider, killer_id: int, cause: int) -> void:
 			var kb: Dictionary = board[killer_id]
 			kb.kills += 1
 			kb.streak += 1
+			kb.best_streak = maxi(kb.best_streak, kb.streak)
+			if vid == crown_id and killer_id != vid:
+				# Knocking off the leader pays, which keeps a runaway leader honest.
+				bounty += Tuning.CROWN_BOUNTY
+				kb.crowns += 1
+				s_banner.rpc("%s DETHRONED %s!  +%d" % [kb.name, display_name(vid, info), Tuning.CROWN_BOUNTY])
 			# Egg Hoard scores eggs only; in Santa mode only presents count,
 			# so unseating is a means (they drop their haul), not the goal.
 			if mode != Mode.TEAM and mode != Mode.SANTA:
 				kb.score += Tuning.KILL_POINTS[info.tier + 1] + bounty
-			if bounty > 0:
-				s_banner.rpc("%s ended %s's rampage!  +%d" % [kb.name, display_name(vid, info), bounty])
+			if ended_rampage:
+				s_banner.rpc("%s ended %s's rampage!  +%d" % [kb.name, display_name(vid, info), Tuning.STREAK_BOUNTY])
 			elif kb.streak == Tuning.STREAK_AT or kb.streak == Tuning.STREAK_AT * 2:
 				s_banner.rpc("%s is on a RAMPAGE!" % kb.name)
 		var eid := _next_egg
@@ -367,7 +398,7 @@ func _kill(victim: Rider, killer_id: int, cause: int) -> void:
 		if board.has(vid):
 			board[vid].lava += 1
 		_confirm_knockout(vid)
-	s_board.rpc(board)
+	_push_board()
 
 ## A knockout only costs a life once it is final (egg taken, or lava).
 func _confirm_knockout(vid: int) -> void:
@@ -426,7 +457,7 @@ func _end_egg(e: Egg, how: int, by: int) -> void:
 				_spawn_enemy(mini(info.tier + 1, 2), pos + Vector3.UP * 0.4) # ...and enemies come back meaner
 		EggEnd.LAVA:
 			_confirm_knockout(vid)
-	s_board.rpc(board)
+	_push_board()
 
 # ---- prizes and presents
 
@@ -497,7 +528,7 @@ func _tick_pickups(delta: float, list: Array) -> void:
 				b.carrying = 0
 				changed = true
 	if changed:
-		s_board.rpc(board)
+		_push_board()
 
 ## Santa obeys the same law as everyone else: hit him from ABOVE and presents
 ## spill out; hit him level or from below and you bounce off his sleigh.
@@ -521,7 +552,7 @@ func _tick_santa(list: Array) -> void:
 						Vector3(randf_range(-5, 5), randf_range(3, 7), randf_range(-5, 5)))
 			if board.has(r.id):
 				board[r.id].score += Tuning.SANTA_HIT_POINTS
-				s_board.rpc(board)
+				_push_board()
 
 func _tick_rules(delta: float) -> void:
 	match mode:
@@ -605,16 +636,18 @@ func _finish() -> void:
 	for spec in [["kills", "SKY LORD", "most unseatings"], ["eggs", "EGG THIEF", "most eggs taken"],
 			["presents", "SANTA'S NIGHTMARE", "most presents banked"], ["prizes", "MAGPIE", "most prizes grabbed"],
 			["bounces", "PINBALL", "most rebounds"], ["lava", "LAVA MAGNET", "most lava baths"],
-			["grabs", "TROLL'S FAVOURITE", "grabbed most often"]]:
+			["grabs", "TROLL'S FAVOURITE", "grabbed most often"],
+			["best_streak", "UNSTOPPABLE", "longest streak"], ["crowns", "KINGSLAYER", "most leaders dethroned"]]:
 		var best: Dictionary = {}
 		for row: Dictionary in rows:
 			if row[spec[0]] > 0 and (best.is_empty() or row[spec[0]] > best[spec[0]]):
 				best = row
 		if not best.is_empty():
 			awards.append([spec[1], best.name, "%s (%d)" % [spec[2], best[spec[0]]], best.color])
-	_end_t = 11.0
+	_end_t = 12.0 # scaled seconds: 1.6 s of slow-mo uses 0.4, the report then shows ~11.5 s
 	Net.record_match(rows, winners)
-	s_over.rpc({"title": title, "awards": awards})
+	var mvp: Dictionary = rows[0] if rows.size() > 0 else {}
+	s_over.rpc({"title": title, "awards": awards, "mvp": mvp.get("name", ""), "mvp_color": mvp.get("color", 0)})
 
 ## Byte-packed snapshot: 15 bytes per rider instead of ~60 as Variants, so a
 ## full 20-player + bots match stays inside ONE unfragmented UDP packet.
@@ -666,7 +699,7 @@ func _on_peer_left(pid: int) -> void:
 	board.erase(rid)
 	if riders.has(rid):
 		s_remove_rider.rpc(rid)
-	s_board.rpc(board)
+	_push_board()
 
 # ====================================================================== RPCs
 
@@ -742,6 +775,7 @@ func s_spawn_rider(rid: int, owner_peer: int, info: Dictionary, pos: Vector3, ya
 	r.invuln = invuln
 	add_child(r)
 	riders[rid] = r
+	r.set_crown(rid == crown_id)
 	if rid == local_id:
 		cam.target = r
 		cam.snap()
@@ -776,17 +810,28 @@ func s_kill(vid: int, killer_id: int, pos: Vector3, cause: int, info: Dictionary
 	r.dead = true
 	Fx.burst(self, pos + Vector3.UP * 1.2, [r.main_color, r.accent_color, Color(0.85, 0.87, 0.92), Color.WHITE],
 			40 if cause == Cause.CLASH else 24, 9.0)
+	var killer_r: Rider = riders.get(killer_id)
+	var push := Vector3.ZERO
+	if killer_r != null:
+		push = r.global_position - killer_r.global_position
+		push.y = 0.0
+	Ragdoll.spawn(self, r, push, arena)
 	if cause == Cause.CLASH:
-		Sfx.play("kill", pos)
+		Sfx.play("kill", pos, -4.0)
+		Sfx.play("oof", pos, 6.0)
 		var killer: Rider = riders.get(killer_id)
 		_say("%s unseated %s" % [display_name(killer_id, killer.info if killer != null else {}), display_name(vid, info)])
 		if vid == local_id or killer_id == local_id:
 			Fx.hitstop(get_tree(), Tuning.HITSTOP)
 			cam.add_trauma(0.75)
 	else:
-		Sfx.play("lava", pos)
-		Fx.burst(self, Vector3(pos.x, 0.3, pos.z), [Color(1, 0.5, 0.1), Color(1, 0.85, 0.3)], 24, 7.0)
-		_say("%s fell to the lava" % display_name(vid, info))
+		Sfx.play("aargh", pos, 6.0)
+		if arena.map == Arena.MAGMA:
+			Sfx.play("lava", pos)
+			Fx.burst(self, Vector3(pos.x, 0.3, pos.z), [Color(1, 0.5, 0.1), Color(1, 0.85, 0.3)], 24, 7.0)
+		else:
+			Fx.burst(self, Vector3(pos.x, 0.5, pos.z), [Color.WHITE, Color(0.85, 0.9, 1.0)], 24, 6.0)
+		_say("%s %s" % [display_name(vid, info), arena.fall_text])
 	if cam.target == r:
 		cam.target = null
 	riders.erase(vid)
@@ -898,10 +943,34 @@ func s_bank(rid: int, count: int) -> void:
 		banner_t = 1.6
 
 @rpc("authority", "call_local", "reliable")
+func s_crown(new_id: int, old_id: int) -> void:
+	crown_id = new_id
+	if riders.has(old_id):
+		riders[old_id].set_crown(false)
+	if riders.has(new_id):
+		riders[new_id].set_crown(true)
+	if board.has(new_id):
+		_say("%s takes the crown" % board[new_id].name)
+		if new_id == local_id:
+			banner = "YOU HAVE THE CROWN"
+			banner_t = 1.8
+			Sfx.play("crown")
+
+@rpc("authority", "call_local", "reliable")
 func s_over(p_results: Dictionary) -> void:
 	over = true
 	results = p_results
+	over_ms = Time.get_ticks_msec()
 	Sfx.set_music("")
+	# Slow-motion finish: the last second plays out at quarter speed, then
+	# the scene freezes behind the match report.
+	Fx.base_scale = 0.25
+	Engine.time_scale = 0.25
+	cam.add_trauma(0.6)
+	get_tree().create_timer(1.6, true, false, true).timeout.connect(func() -> void:
+		Fx.base_scale = 1.0
+		Engine.time_scale = 1.0
+		frozen = true)
 	Sfx.play("over")
 
 func debug_print() -> void:

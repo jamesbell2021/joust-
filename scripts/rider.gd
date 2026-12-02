@@ -60,6 +60,7 @@ var _shadow: MeshInstance3D
 var _bubble: MeshInstance3D
 var _carry: MeshInstance3D
 var _carry_n := 0
+var _crown: Node3D
 static var _shadow_mat: StandardMaterial3D
 
 func setup(p_id: int, p_owner: int, p_info: Dictionary, p_joust: JoustMatch) -> void:
@@ -87,6 +88,7 @@ func setup(p_id: int, p_owner: int, p_info: Dictionary, p_joust: JoustMatch) -> 
 	main_color = cols[0]
 	accent_color = cols[1]
 	_rig = MountModels.build_rig(info.mount, cols[0], cols[1], cols[2])
+	_rig.name = "Rig"
 	add_child(_rig)
 	_neck = _rig.get_node("Neck")
 	_wing_l = _rig.get_node("WingL")
@@ -144,6 +146,22 @@ func setup(p_id: int, p_owner: int, p_info: Dictionary, p_joust: JoustMatch) -> 
 	_carry.material_override = VoxelLib.glow_material()
 	_rig.add_child(_carry)
 
+## The leader's crown: floats above the helmet and spins, visible across the arena.
+func set_crown(on: bool) -> void:
+	if on and _crown == null:
+		var g := Color(1.0, 0.8, 0.15)
+		var boxes := [[-2.5, 0, -2.5, 5, 1.5, 5, g], [-2.5, 1.5, -2.5, 1, 1.5, 1, g], [1.5, 1.5, -2.5, 1, 1.5, 1, g],
+				[-2.5, 1.5, 1.5, 1, 1.5, 1, g], [1.5, 1.5, 1.5, 1, 1.5, 1, g], [-0.5, 0.3, -2.7, 1, 1, 0.3, Color(1, 0.15, 0.2)]]
+		_crown = MeshInstance3D.new()
+		(_crown as MeshInstance3D).mesh = VoxelLib.build(boxes, MountModels.V)
+		(_crown as MeshInstance3D).material_override = VoxelLib.glow_material()
+		var head: Node3D = _rig.get_node("Head")
+		head.add_child(_crown)
+		_crown.position = Vector3(0, (10.0 if MountModels.xmas else 7.5) * MountModels.V, 0)
+	elif not on and _crown != null:
+		_crown.queue_free()
+		_crown = null
+
 ## Presents carried (Steal Santa's Presents): a visible, tempting stack.
 func set_carry(n: int) -> void:
 	if n == _carry_n:
@@ -165,7 +183,7 @@ func forward() -> Vector3:
 	return Vector3(-sin(yaw), 0.0, -cos(yaw))
 
 func _physics_process(delta: float) -> void:
-	if dead or joust.over: # freeze the tableau behind the results screen
+	if dead or joust.frozen: # freeze the tableau behind the match report
 		return
 	invuln = maxf(invuln - delta, 0.0)
 	turbo_t = maxf(turbo_t - delta, 0.0)
@@ -375,6 +393,8 @@ func _animate(delta: float) -> void:
 	_shadow.visible = _rig.visible
 	_bubble.visible = shield
 	_bubble.rotation.y += 0.05
+	if _crown != null:
+		_crown.rotation.y += delta * 2.5
 
 	# Lance tip = the "visual ruler": colour is relative to the nearest rival.
 	var tip := Color(0.9, 0.95, 1.0)

@@ -4,6 +4,8 @@ extends RefCounted
 
 static var _cube: BoxMesh
 static var _shrink: Curve
+## Speed to return to after a hit-stop (the slow-mo finish lowers it).
+static var base_scale := 1.0
 
 static func burst(parent: Node3D, pos: Vector3, colors: Array, amount: int = 30, speed: float = 8.0) -> void:
 	if _cube == null:
@@ -46,4 +48,4 @@ static func burst(parent: Node3D, pos: Vector3, colors: Array, amount: int = 30,
 ## Freeze-frame on impact. The timer ignores time_scale or it would never end.
 static func hitstop(tree: SceneTree, duration: float) -> void:
 	Engine.time_scale = 0.05
-	tree.create_timer(duration, true, false, true).timeout.connect(func() -> void: Engine.time_scale = 1.0)
+	tree.create_timer(duration, true, false, true).timeout.connect(func() -> void: Engine.time_scale = base_scale)

@@ -7,6 +7,8 @@ extends Node3D
 var t := 0.0
 var _flash := 0.0
 var _jingle := 0.0
+## Menu backdrop: no sleigh bells over the menu music.
+var quiet := false
 
 static func path(p_t: float) -> Vector3:
 	var r := Tuning.ARENA_RADIUS * (0.56 + 0.2 * sin(p_t * 3.0))
@@ -58,6 +60,6 @@ func _physics_process(delta: float) -> void:
 	_flash = maxf(_flash - delta * 2.5, 0.0)
 	rotate_object_local(Vector3.FORWARD, sin(_flash * 20.0) * 0.4 * _flash)
 	_jingle -= delta
-	if _jingle <= 0.0:
+	if _jingle <= 0.0 and not quiet:
 		_jingle = 2.2
 		Sfx.play("jingle", position, -2.0)

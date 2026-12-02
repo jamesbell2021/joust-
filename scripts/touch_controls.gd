@@ -33,6 +33,9 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch:
 		var t := event as InputEventScreenTouch
 		var p := _to_local(t.position)
+		if t.pressed and _trophy_rect().has_point(p):
+			Hud.table_touch = not Hud.table_touch
+			return
 		if t.pressed:
 			if p.x < size.x * 0.45 and _stick_id == -1:
 				_stick_id = t.index
@@ -56,6 +59,9 @@ func _input(event: InputEvent) -> void:
 				_stick_origin = _stick_pos - v.normalized() * STICK_RADIUS
 				v = v.normalized()
 			_apply_stick(v)
+
+func _trophy_rect() -> Rect2:
+	return Rect2(Vector2(14, 56), Vector2(64, 64))
 
 func _to_local(screen_pos: Vector2) -> Vector2:
 	return get_global_transform_with_canvas().affine_inverse() * screen_pos
@@ -110,5 +116,11 @@ func _draw() -> void:
 	var r := 70.0 + 10.0 * _flap_flash
 	draw_circle(btn, r, Color(1.0, 0.8, 0.2, 0.16 + 0.3 * _flap_flash))
 	draw_arc(btn, r, 0, TAU, 48, Color(1.0, 0.8, 0.2, 0.5), 4.0)
-	var font := ThemeDB.fallback_font
+	var tr := _trophy_rect()
+	draw_style_box(Ui.box(Color(0, 0, 0, 0.35), Color(1.0, 0.8, 0.2, 0.6 if Hud.table_touch else 0.3), 2, 10), tr)
+	var c := tr.get_center()
+	draw_rect(Rect2(c + Vector2(-11, -16), Vector2(22, 16)), Ui.GOLD) # trophy cup
+	draw_rect(Rect2(c + Vector2(-3, 0), Vector2(6, 8)), Ui.GOLD)
+	draw_rect(Rect2(c + Vector2(-10, 8), Vector2(20, 5)), Ui.GOLD)
+	var font := Ui.font
 	draw_string(font, btn + Vector2(-60, 9), "FLAP", HORIZONTAL_ALIGNMENT_CENTER, 120, 26, Color(1, 1, 1, 0.8))
