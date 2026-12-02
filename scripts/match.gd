@@ -68,6 +68,7 @@ func _ready() -> void:
 	add_child(cam)
 	cam.make_current()
 	Sfx.listener = cam
+	Sfx.set_music("match_xmas" if config.xmas else "match")
 	var layer := CanvasLayer.new()
 	add_child(layer)
 	hud = Hud.new()
@@ -898,6 +899,7 @@ func s_bank(rid: int, count: int) -> void:
 func s_over(p_results: Dictionary) -> void:
 	over = true
 	results = p_results
+	Sfx.set_music("")
 	Sfx.play("over")
 
 func debug_print() -> void:
@@ -907,5 +909,5 @@ func debug_print() -> void:
 	var scores := []
 	for rid: int in board:
 		scores.append("%d:%d/%dL/%de/%dp+%d" % [rid, board[rid].score, board[rid].lives, board[rid].eggs, board[rid].presents, board[rid].carrying])
-	print("[%s t=%.0f wave=%d over=%s] riders=%d %s eggs=%d pickups=%d hand=%d board=%s" % [
-		"SRV" if multiplayer.is_server() else "CLI", time_left, wave, over, riders.size(), " ".join(parts.slice(0, 5)), eggs.size(), pickups.size(), hand.state, " ".join(scores.slice(0, 8))])
+	print("[%s t=%.0f wave=%d over=%s music=%s] riders=%d %s eggs=%d pickups=%d hand=%d board=%s" % [
+		"SRV" if multiplayer.is_server() else "CLI", time_left, wave, over, Sfx._track if Sfx._music.playing else "-", riders.size(), " ".join(parts.slice(0, 5)), eggs.size(), pickups.size(), hand.state, " ".join(scores.slice(0, 8))])

@@ -98,10 +98,23 @@ func setup(p_id: int, p_owner: int, p_info: Dictionary, p_joust: JoustMatch) -> 
 	if _shadow_mat == null:
 		_shadow_mat = StandardMaterial3D.new()
 		_shadow_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		_shadow_mat.albedo_color = Color(0, 0, 0, 0.55)
+		_shadow_mat.albedo_color = Color(0, 0, 0, 0.6)
 		_shadow_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		# Soft round blob, not a hard square: radial gradient, dark centre.
+		var grad := Gradient.new()
+		grad.set_color(0, Color(1, 1, 1, 1))
+		grad.set_color(1, Color(1, 1, 1, 0))
+		grad.add_point(0.55, Color(1, 1, 1, 0.75))
+		var tex := GradientTexture2D.new()
+		tex.gradient = grad
+		tex.fill = GradientTexture2D.FILL_RADIAL
+		tex.fill_from = Vector2(0.5, 0.5)
+		tex.fill_to = Vector2(0.5, 0.0)
+		tex.width = 64
+		tex.height = 64
+		_shadow_mat.albedo_texture = tex
 	var plane := PlaneMesh.new()
-	plane.size = Vector2(1.5, 1.5)
+	plane.size = Vector2(2.2, 2.2)
 	_shadow = MeshInstance3D.new()
 	_shadow.mesh = plane
 	_shadow.material_override = _shadow_mat

@@ -35,23 +35,40 @@ func _ready() -> void:
 		"over": _wav(_seq([[523.0, 0.15], [392.0, 0.15], [330.0, 0.15], [262.0, 0.4]], true)),
 	}
 
-## Menu music is optional: drop any of these files in and it plays, looped.
-func set_music(on: bool) -> void:
+## Music, all composed in tools/compose.py:
+##   "menu"        menu + lobby
+##   "match"       in a match
+##   "match_xmas"  in a match with the Christmas theme on
+##   ""            silence
+## A matching .mp3 / .ogg in music/ replaces a track, so your own music
+## drops straight in (e.g. music/menu.mp3).
+const MUSIC_DB := {"menu": -9.0, "match": -15.0, "match_xmas": -14.0}
+
+var _track := ""
+
+func set_music(track: String) -> void:
 	if _music == null:
 		_music = AudioStreamPlayer.new()
-		_music.volume_db = -8.0
+		_music.process_mode = Node.PROCESS_MODE_ALWAYS
 		add_child(_music)
-		for path in ["res://music/golden_eggs_and_lava.mp3", "res://music/menu.mp3", "res://music/menu.ogg"]:
-			if ResourceLoader.exists(path):
-				_music.stream = load(path)
-				_music.stream.set("loop", true)
-				break
-	if _music.stream == null:
+	if track == _track:
 		return
-	if on and not _music.playing:
-		_music.play()
-	elif not on:
-		_music.stop()
+	_track = track
+	_music.stop()
+	if track == "":
+		return
+	var stream: AudioStream = null
+	for ext in ["mp3", "ogg"]:
+		var path := "res://music/%s.%s" % [track, ext]
+		if ResourceLoader.exists(path):
+			stream = load(path)
+			break
+	if stream == null:
+		return
+	stream.set("loop", true)
+	_music.stream = stream
+	_music.volume_db = MUSIC_DB.get(track, -12.0)
+	_music.play()
 
 ## pos = null plays flat (UI). With a position, volume falls off by distance
 ## to the camera: cheaper than a pool of AudioStreamPlayer3D nodes.

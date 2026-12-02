@@ -56,7 +56,7 @@ func show_main(message: String) -> void:
 		_status.text = "LAN discovery port %d is busy on this PC - use Join by IP." % Net.BEACON_PORT
 	_refresh_servers()
 	_main_fame.text = _fame_text(5)
-	Sfx.set_music(true)
+	Sfx.set_music("menu")
 	_name_edit.grab_focus()
 
 func show_lobby() -> void:
@@ -64,7 +64,7 @@ func show_lobby() -> void:
 	_main.visible = false
 	_lobby.visible = true
 	_refresh_lobby()
-	Sfx.set_music(true)
+	Sfx.set_music("menu")
 	_start_btn.grab_focus()
 
 # --------------------------------------------------------------------- build

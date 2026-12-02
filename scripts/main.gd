@@ -61,7 +61,7 @@ func _process(delta: float) -> void:
 			if joust != null:
 				joust.debug_print()
 			else:
-				print("[MENU] online=%s players=%d servers=%s" % [Net.online, Net.players.size(), Net.servers.keys()])
+				print("[MENU] online=%s players=%d servers=%s music=%s" % [Net.online, Net.players.size(), Net.servers.keys(), Sfx._track if Sfx._music and Sfx._music.playing else "-"])
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel") and joust != null:
@@ -75,7 +75,6 @@ func _unhandled_input(event: InputEvent) -> void:
 func _on_match_start(config: Dictionary) -> void:
 	_free_match()
 	menu.hide_all()
-	Sfx.set_music(false)
 	joust = JoustMatch.new()
 	joust.name = "Match"
 	joust.config = config
